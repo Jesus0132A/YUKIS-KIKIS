@@ -44,3 +44,12 @@ ETAPA 2 (nueva)
   - Sube/reemplaza: panel.html, admin.js, admin.css (y manifest/sw si quieres).
   - Pedidos > "Venta rápida": toca productos, elige lugar y pago, "Cobrar". Queda como entregado y pagado.
   - Stats: ventas, pedidos, crepas vendidas, ticket promedio, pronóstico, productos, combinaciones, por puesto, método de pago, por día y horas pico.
+
+
+ETAPA 3 (esta versión)
+  - Reemplaza TODOS los archivos del zip (nuevo: catalog.js). Pega otra vez firestore.rules en Firebase > Reglas > Publicar.
+  - La página ya NO manda el pedido por WhatsApp: lo guarda directo en el panel. WhatsApp queda solo como contacto.
+  - Pedidos numerados por día (Pedido 1, 2, 3…; se reinicia cada día). Tocar el nombre de un producto lo tacha (opcional).
+  - "Nuevo pedido" en el panel: mismas opciones que la página (tipo, tamaño, toppings, sabores).
+  - Pestañas: Activos, Entregados, Cancelados (se pueden reactivar), Todos.
+  - Más > Tamaño de letra (A, A+, A++).

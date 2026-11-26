@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800;900&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
-  <link rel="stylesheet" href="./styles.css?v=17" />
+  <link rel="stylesheet" href="./styles.css?v=18" />
 </head>
 <body>
 
@@ -35,8 +35,8 @@
         <a href="#horario" data-spy="horario">Horario</a>
         <a href="#puestos" data-spy="puestos">Puestos</a>
         <a href="#ubicacion" data-spy="ubicacion">Ubicación</a>
-        <a class="nav-cta-mobile" href="#" data-wa="¡Hola Yukis Kikis! Quiero hacer un pedido 🧇">
-          <i class="fa-brands fa-whatsapp" aria-hidden="true"></i> Pedir por WhatsApp
+        <a class="nav-cta-mobile" href="#menu">
+          <i class="fa-solid fa-cart-shopping" aria-hidden="true"></i> Hacer mi pedido
         </a>
       </nav>
 
@@ -44,8 +44,8 @@
         <svg class="cart-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2.2l2.2 10.2a2 2 0 0 0 2 1.6h7.5a2 2 0 0 0 1.9-1.4L20.5 8H6.4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.6" fill="currentColor"/><circle cx="17" cy="20" r="1.6" fill="currentColor"/></svg>
         <span class="cart-count" id="cart-count" aria-live="polite">0</span>
       </button>
-      <a class="btn btn-red nav-cta" href="#" data-wa="¡Hola Yukis Kikis! Quiero hacer un pedido 🧇">
-        <i class="fa-brands fa-whatsapp" aria-hidden="true"></i><span>Pedir</span>
+      <a class="btn btn-red nav-cta" href="#menu">
+        <i class="fa-solid fa-cart-shopping" aria-hidden="true"></i><span>Pedir</span>
       </a>
       <button type="button" class="burger" id="burger" aria-label="Abrir menú" aria-expanded="false" aria-controls="nav-links">
         <span></span><span></span><span></span>
@@ -81,7 +81,7 @@
           </div>
           <div class="hero-actions" id="hero-actions">
             <a class="btn btn-yellow" href="#menu">Ver el menú <i class="fa-solid fa-arrow-down" aria-hidden="true"></i></a>
-            <a class="btn btn-wa" href="#" data-wa="¡Hola Yukis Kikis! Quiero hacer un pedido 🧇"><i class="fa-brands fa-whatsapp" aria-hidden="true"></i> Pedir por WhatsApp</a>
+            <a class="btn btn-wa" href="#menu"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i> Hacer mi pedido</a>
           </div>
         </div>
 
@@ -219,11 +219,11 @@
           <h2>Pasa por tu <span class="u-blue">antojo</span></h2>
           <p>Estamos en Monterrey, Nuevo León. Abre la ubicación en Google Maps y llega directo a Yukis Kikis.</p>
           <p class="loc-address" id="loc-address" hidden><i class="fa-solid fa-location-dot" aria-hidden="true"></i> <span></span></p>
-          <p class="ship-note"><i class="fa-solid fa-motorcycle" aria-hidden="true"></i> ¿Envío a domicilio? Escríbenos por WhatsApp. <b>El envío se cobra por separado.</b></p>
+          <p class="ship-note"><i class="fa-solid fa-motorcycle" aria-hidden="true"></i> ¿Envío a domicilio? Pídelo desde la página y elige “A domicilio”. <b>El envío se cobra por separado.</b> ¿Dudas? Escríbenos por WhatsApp.</p>
 
           <div class="loc-actions">
             <a class="btn btn-red btn-lg" href="#" data-maps><i class="fa-solid fa-location-dot" aria-hidden="true"></i> Cómo llegar</a>
-            <a class="btn btn-wa btn-lg" href="#" data-wa="¡Hola Yukis Kikis! Tengo una pregunta sobre un pedido a domicilio."><i class="fa-brands fa-whatsapp" aria-hidden="true"></i> Escríbenos por WhatsApp</a>
+            <a class="btn btn-wa btn-lg" href="#" data-wa="¡Hola Yukis Kikis! Tengo una pregunta."><i class="fa-brands fa-whatsapp" aria-hidden="true"></i> Escríbenos por WhatsApp</a>
           </div>
         </div>
 
@@ -297,6 +297,10 @@
           <span>Tu nombre</span>
           <input id="co-name" type="text" autocomplete="name" maxlength="60" placeholder="Ej. Ana" />
         </label>
+        <label class="co-field" id="co-phone-wrap">
+          <span>Teléfono / WhatsApp <small>(para avisarte de tu pedido)</small></span>
+          <input id="co-phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="Ej. 81 2345 6789" />
+        </label>
         <fieldset class="co-group">
           <legend>¿Cómo lo quieres?</legend>
           <div class="co-pills" id="co-mode"></div>
@@ -305,10 +309,17 @@
           <legend>¿Dónde lo recoges?</legend>
           <div class="co-list" id="co-pickup"></div>
         </fieldset>
-        <label class="co-field" id="co-address-wrap" hidden>
-          <span>Dirección de entrega y referencias</span>
-          <textarea id="co-address" rows="2" maxlength="220" placeholder="Calle, número, colonia y referencias…"></textarea>
-        </label>
+        <fieldset class="co-group" id="co-address-wrap" hidden>
+          <legend>¿A dónde te lo llevamos?</legend>
+          <div class="co-addr">
+            <label class="co-field co-wide"><span>Calle</span><input id="co-calle" type="text" autocomplete="address-line1" maxlength="80" placeholder="Ej. Av. de los Astros" /></label>
+            <label class="co-field"><span>Número</span><input id="co-num" type="text" maxlength="12" placeholder="Ej. 1305" /></label>
+            <label class="co-field"><span>Código postal</span><input id="co-cp" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="5" placeholder="Ej. 64102" /></label>
+            <label class="co-field co-wide"><span>Colonia</span><input id="co-col" type="text" maxlength="60" placeholder="Ej. Barrio Santa Isabel" /></label>
+            <label class="co-field co-wide"><span>Referencias <small>(opcional)</small></span><input id="co-ref" type="text" maxlength="120" placeholder="Ej. portón negro, entre calles…" /></label>
+          </div>
+          <p class="co-addr-sum" id="co-addr-sum" hidden></p>
+        </fieldset>
         <fieldset class="co-group">
           <legend>¿Cómo vas a pagar?</legend>
           <div class="co-pills" id="co-pay"></div>
@@ -329,7 +340,7 @@
         <div class="cart-total"><dt>Total</dt><dd id="cart-total">$0</dd></div>
       </dl>
       <div class="cart-actions">
-        <button type="button" class="btn btn-wa btn-block" id="cart-wa"><i class="fa-brands fa-whatsapp" aria-hidden="true"></i> Enviar pedido por WhatsApp</button>
+        <button type="button" class="btn btn-wa btn-block" id="cart-wa"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Enviar mi pedido</button>
         <div class="cart-actions-row">
           <button type="button" class="btn btn-yellow" id="cart-more" data-add-more><i class="fa-solid fa-plus" aria-hidden="true"></i> Agregar otra cosa</button>
           <button type="button" class="btn btn-ghost-dark" id="cart-clear">Vaciar</button>
@@ -347,7 +358,7 @@
       <p class="order-sub" id="ask-summary"></p>
       <div class="order-actions">
         <button type="button" class="btn btn-yellow" id="ask-more">Sí, añadir algo más</button>
-        <button type="button" class="btn btn-wa" id="ask-send"><i class="fa-brands fa-whatsapp" aria-hidden="true"></i> No, enviar mi pedido</button>
+        <button type="button" class="btn btn-wa" id="ask-send"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i> No, enviar mi pedido</button>
         <button type="button" class="btn-link" id="ask-back">Volver a revisar mi pedido</button>
       </div>
     </div>
@@ -358,15 +369,16 @@
     <div class="order-backdrop" data-order-close></div>
     <div class="order-card">
       <div class="order-emoji" aria-hidden="true">🧇</div>
-      <h2 id="order-title">¡Tu pedido está en camino a nuestro WhatsApp! <span>¿Quieres seguir viendo el menú?</span></h2>
+      <h2 id="order-title">¡Recibimos tu pedido! <span id="order-code"></span></h2>
+      <p class="order-sub" id="order-sub">Ya lo estamos preparando. Si necesitamos confirmar algo, te contactamos.</p>
       <div class="order-actions">
-        <button type="button" class="btn btn-yellow" id="order-more">Sí, seguir viendo</button>
-        <button type="button" class="btn btn-blue" id="order-reset">No, volver al inicio</button>
+        <button type="button" class="btn btn-yellow" id="order-more">Seguir viendo el menú</button>
+        <button type="button" class="btn btn-blue" id="order-reset">Volver al inicio</button>
       </div>
     </div>
   </div>
 
-  <a class="wa-float" href="#" data-wa="¡Hola Yukis Kikis! Quiero hacer un pedido 🧇" aria-label="Pedir por WhatsApp">
+  <a class="wa-float" href="#" data-wa="¡Hola Yukis Kikis!" aria-label="Contáctanos por WhatsApp">
     <i class="fa-brands fa-whatsapp" aria-hidden="true"></i>
   </a>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -385,6 +397,6 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
   <script src="./puestos.js?v=15"></script>
-  <script src="./app.js?v=17"></script>
+  <script src="./app.js?v=18"></script>
 </body>
 </html>

@@ -11,7 +11,7 @@ service cloud.firestore {
     // Un pedido nuevo desde la página pública debe tener esta forma.
     function validOrder() {
       let d = request.resource.data;
-      return d.keys().hasOnly(['code','createdAt','date','name','mode','placeId','place','address','pay','items','subtotal','total','notes','status','source'])
+      return d.keys().hasOnly(['code','createdAt','date','name','phone','mode','placeId','place','address','addr','pay','items','subtotal','total','notes','status','source'])
         && d.keys().hasAll(['code','createdAt','items','total','status'])
         && d.status == 'nuevo'
         && d.source == 'web'
