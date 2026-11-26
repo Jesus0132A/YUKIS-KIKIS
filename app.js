@@ -819,6 +819,7 @@
   /* 2) Envía el pedido directo al panel de Yukis Kikis */
   let sending = false;
   let pendingCode = '';
+  let pendingNum = null;
   async function sendOrder() {
     if (sending) return;
     sending = true;
@@ -835,7 +836,7 @@
     btn.innerHTML = label;
     btn.disabled = cart.length === 0;
     if (!ok) {
-      showCoError('No pudimos enviar tu pedido. Revisa tu conexión e inténtalo otra vez 🙏 (si sigue fallando, escríbenos por WhatsApp).', '#co-error');
+      showCoError(`No pudimos enviar tu pedido. Revisa tu conexión e inténtalo otra vez 🙏 (si sigue fallando, escríbenos por WhatsApp). [${res.why || 'error'}]`, '#co-error');
       return;
     }
     pendingCode = '';
@@ -1588,31 +1589,40 @@
       notes: cartNotes.value.trim().slice(0, 500),
       status: 'nuevo', source: 'web'
     };
-    /* El número del pedido (1, 2, 3… del día) se toma de un contador en una transacción: el cliente y el panel ven el mismo. */
-    const DOC = `projects/${FB.project}/databases/(default)/documents`;
+    /* El número del pedido (1, 2, 3… del día) se reserva en un contador (counters/AAAA-MM-DD) con control de concurrencia:
+       el cliente y el panel ven el mismo número. */
     const H = { 'Content-Type': 'application/json' };
     const ctrl = 'AbortController' in window ? new AbortController() : null;
     const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, 25000);
     const call = (url, opt) => fetch(url, Object.assign({ signal: ctrl ? ctrl.signal : undefined }, opt));
+    const why = async (r) => { let m = ''; try { const j = await r.json(); m = (j.error && (j.error.status || j.error.message)) || ''; } catch (_) { /* ignore */ } return `${r.status} ${String(m).slice(0, 60)}`.trim(); };
     return (async () => {
       try {
-        for (let attempt = 0; attempt < 4; attempt++) {
-          const b = await call(`${FS_BASE}:beginTransaction?key=${FB.key}`, { method: 'POST', headers: H, body: JSON.stringify({ options: { readWrite: {} } }) });
-          if (!b.ok) return { ok: false };
-          const { transaction } = await b.json();
-          const g = await call(`${FS_BASE}/counters/${o.date}?transaction=${encodeURIComponent(transaction)}&key=${FB.key}`);
-          let n = 0, exists = false;
-          if (g.ok) { const j = await g.json(); n = Number(fsDecode(j.fields && j.fields.n)) || 0; exists = true; } else if (g.status !== 404) return { ok: false };
-          o.num = n + 1;
-          const c = await call(`${FS_BASE}:commit?key=${FB.key}`, { method: 'POST', headers: H, body: JSON.stringify({ transaction, writes: [
-            { update: { name: `${DOC}/counters/${o.date}`, fields: { n: { integerValue: String(o.num) } } }, currentDocument: { exists } },
-            { update: { name: `${DOC}/orders/${code}`, fields: fsEncode(o).mapValue.fields }, currentDocument: { exists: false } }
-          ] }) });
-          if (c.ok) return { ok: true, num: o.num };
-          if (c.status !== 409) return { ok: false };      // 409 = otro pedido entró al mismo tiempo: se reintenta
+        /* 1) reservar número */
+        if (!(pendingNum && pendingNum.date === o.date)) {
+          let num = 0;
+          for (let attempt = 0; attempt < 6 && !num; attempt++) {
+            const g = await call(`${FS_BASE}/counters/${o.date}?key=${FB.key}`, { cache: 'no-store' });
+            if (g.status === 404) {
+              const c = await call(`${FS_BASE}/counters?documentId=${o.date}&key=${FB.key}`, { method: 'POST', headers: H, body: JSON.stringify({ fields: { n: { integerValue: '1' } } }) });
+              if (c.ok) num = 1; else if (c.status !== 409 && c.status !== 400 && c.status !== 412) return { ok: false, why: 'contador ' + await why(c) };
+            } else if (g.ok) {
+              const j = await g.json();
+              const n = Number(fsDecode(j.fields && j.fields.n)) || 0;
+              const u = await call(`${FS_BASE}/counters/${o.date}?currentDocument.updateTime=${encodeURIComponent(j.updateTime)}&key=${FB.key}`, { method: 'PATCH', headers: H, body: JSON.stringify({ fields: { n: { integerValue: String(n + 1) } } }) });
+              if (u.ok) num = n + 1; else if (u.status !== 409 && u.status !== 400 && u.status !== 412) return { ok: false, why: 'contador ' + await why(u) };
+            } else return { ok: false, why: 'contador ' + await why(g) };
+          }
+          if (!num) return { ok: false, why: 'contador ocupado' };
+          pendingNum = { date: o.date, num };
         }
-        return { ok: false };
-      } catch (_) { return { ok: false }; } finally { clearTimeout(timer); }
+        /* 2) guardar el pedido con ese número */
+        o.num = pendingNum.num;
+        const r = await call(`${FS_BASE}/orders?documentId=${encodeURIComponent(code)}&key=${FB.key}`, { method: 'POST', headers: H, body: JSON.stringify({ fields: fsEncode(o).mapValue.fields }) });
+        if (r.ok) { const num = pendingNum.num; pendingNum = null; return { ok: true, num }; }
+        if (r.status === 409) { const num = pendingNum.num; pendingNum = null; return { ok: true, num }; }   // ya se había guardado
+        return { ok: false, why: 'pedido ' + await why(r) };
+      } catch (e) { return { ok: false, why: e && e.name === 'AbortError' ? 'tiempo agotado' : 'sin conexión' }; } finally { clearTimeout(timer); }
     })();
   }
 
