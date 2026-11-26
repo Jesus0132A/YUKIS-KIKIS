@@ -747,3 +747,11 @@ body.cart-open, body.modal-open { overflow: hidden; }
 .site-notice { margin: -10px 0 8px; padding: 8px 16px; text-align: center; font-weight: 700; font-size: .85rem; line-height: 1.35;
   background: var(--yellow, #FFC700); color: #1d1d3b; }
 .site-notice[hidden] { display: none; }
+
+/* Dirección por campos */
+.co-group { border: 0; padding: 0; margin: 0; min-width: 0; }
+.co-addr { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.co-addr .co-wide { grid-column: 1 / -1; }
+.co-field small { font-weight: 500; color: var(--muted); }
+.co-addr-sum { margin-top: 8px; padding: 8px 12px; border-radius: 12px; background: var(--cream-2, #f6f1e4); border: 2px dashed var(--ink); font-weight: 600; font-size: 13px; }
+.co-addr-sum[hidden] { display: none; }

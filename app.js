@@ -816,19 +816,38 @@
     showModal(askModal, '#ask-send');
   }
 
-  /* 2) Abre WhatsApp en una pestaña nueva y luego muestra el aviso final */
-  function sendOrder() {
-    const code = genOrderCode();
-    try { saveOrderRemote(code); } catch (_) { /* nunca bloquea el envío */ }
-    const a = document.createElement('a');
-    a.href = waUrl(orderMessage(code));
-    a.target = '_blank';
-    a.rel = 'noopener';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+  /* 2) Envía el pedido directo al panel de Yukis Kikis */
+  let sending = false;
+  let pendingCode = '';
+  async function sendOrder() {
+    if (sending) return;
+    sending = true;
+    const btn = $('#cart-wa');
+    const label = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Enviando…';
+    if (!pendingCode) pendingCode = genOrderCode();
+    const code = pendingCode;
+    let ok = false;
+    try { ok = await saveOrderRemote(code); } catch (_) { ok = false; }
+    sending = false;
+    btn.innerHTML = label;
+    btn.disabled = cart.length === 0;
+    if (!ok) {
+      showCoError('No pudimos enviar tu pedido. Revisa tu conexión e inténtalo otra vez 🙏 (si sigue fallando, escríbenos por WhatsApp).', '#co-error');
+      return;
+    }
+    pendingCode = '';
+    cart = [];
+    cartNotes.value = '';
+    store.set(NOTES_KEY, '');
+    resetCheckout();
+    saveCart();
+    renderCart();
+    resetBuilder();
+    $('#order-code').textContent = `Tu número de pedido: #${code}`;
     clearTimeout(orderTimer);
-    orderTimer = setTimeout(() => showModal(orderModal, '#order-more'), 600);
+    showModal(orderModal, '#order-more');
   }
 
   /* Un solo listener delegado para todos los botones de la página */
@@ -1041,10 +1060,20 @@
   const NAME_KEY = 'yukiskikis_name_v1';
   const ADDR_KEY = 'yukiskikis_addr_v1';
   const coName = $('#co-name');
-  const coAddress = $('#co-address');
+  const PHONE_KEY = 'yukiskikis_phone_v1';
+  const coPhone = $('#co-phone');
+  const AF = { calle: $('#co-calle'), num: $('#co-num'), cp: $('#co-cp'), col: $('#co-col'), ref: $('#co-ref') };
+  const addrParts = () => ({ calle: AF.calle.value.trim(), numero: AF.num.value.trim(), cp: AF.cp.value.trim(), colonia: AF.col.value.trim(), ref: AF.ref.value.trim() });
+  const addrString = () => {
+    const a = addrParts();
+    return [a.calle && `${a.calle}${a.numero ? ' #' + a.numero : ''}`, a.colonia && `Col. ${a.colonia}`, a.cp && `C.P. ${a.cp}`, a.ref && `Ref: ${a.ref}`].filter(Boolean).join(', ');
+  };
+  const paintAddrSum = () => { const el = $('#co-addr-sum'); const t = addrString(); el.hidden = !t; el.textContent = t ? `📍 ${t}` : ''; };
   const PAYS = [{ id: 'cash', label: 'Efectivo', icon: '💵' }, { id: 'card', label: 'Tarjeta', icon: '💳' }, { id: 'transfer', label: 'Transferencia', icon: '🏦' }];
   coName.value = store.get(NAME_KEY) || '';
-  coAddress.value = store.get(ADDR_KEY) || '';
+  coPhone.value = store.get(PHONE_KEY) || '';
+  try { const sv = JSON.parse(store.get(ADDR_KEY) || '{}'); AF.calle.value = sv.calle || ''; AF.num.value = sv.numero || ''; AF.cp.value = sv.cp || ''; AF.col.value = sv.colonia || ''; AF.ref.value = sv.ref || ''; } catch (_) { /* ignore */ }
+  paintAddrSum();
 
   function pickupOptions(now) {
     const loc = localState(now);
@@ -1067,9 +1096,9 @@
     const t = CONFIG.payments.transfer;
     if (t.clabe) {
       return `🏦 <b>Transferencia</b><br>${t.bank ? `Banco: ${esc(t.bank)}<br>` : ''}${t.holder ? `A nombre de: ${esc(t.holder)}<br>` : ''}CLABE: <b>${esc(t.clabe)}</b> ` +
-        `<button type="button" class="co-copy" data-copy="${esc(t.clabe)}">Copiar</button><br>Envía tu comprobante por WhatsApp para confirmar tu pedido.`;
+        `<button type="button" class="co-copy" data-copy="${esc(t.clabe)}">Copiar</button><br>Te contactamos para confirmar tu pago.`;
     }
-    return '🏦 Te enviamos los datos de la cuenta por WhatsApp. Cuando transfieras, manda tu comprobante para confirmar tu pedido.';
+    return '🏦 Te contactamos con los datos de la cuenta para que transfieras y confirmemos tu pedido.';
   }
 
   function renderCheckout() {
@@ -1094,7 +1123,7 @@
     $('#co-pay').innerHTML = PAYS.map((p) => pill('co-pay', p.id, CO.pay === p.id, p.icon, p.label)).join('');
     $('#co-pay-hint').innerHTML = payHint();
     $('#cart-ship').innerHTML = CO.mode === 'delivery'
-      ? '<i class="fa-solid fa-motorcycle" aria-hidden="true"></i> A domicilio: <b>el envío se cobra por separado</b>; te confirmamos el costo por WhatsApp.'
+      ? '<i class="fa-solid fa-motorcycle" aria-hidden="true"></i> A domicilio: <b>el envío se cobra por separado</b>; te confirmamos el costo al contactarte.'
       : '<i class="fa-solid fa-motorcycle" aria-hidden="true"></i> Envío a domicilio: <b>se cobra por separado</b>.';
     if (keep) { const el = $(`#checkout input[name="${keep.n}"][value="${keep.v}"]`); if (el && !el.disabled) el.focus({ preventScroll: true }); }
   }
@@ -1112,8 +1141,16 @@
     if (!coName.value.trim()) return showCoError('Escribe tu nombre para tu pedido 🙂', '#co-name');
     if (!CO.mode) return showCoError('Elige si pasas por tu pedido o lo quieres a domicilio.', '#co-mode');
     if (CO.mode === 'pickup' && !CO.place) return showCoError('Elige dónde vas a recoger tu pedido.', '#co-pickup');
-    if (CO.mode === 'delivery' && !coAddress.value.trim()) return showCoError('Escribe tu dirección de entrega y alguna referencia.', '#co-address');
+    if (CO.mode === 'delivery') {
+      const a = addrParts();
+      if (!a.calle) return showCoError('Escribe la calle de entrega.', '#co-calle');
+      if (!a.numero) return showCoError('Escribe el número de tu domicilio.', '#co-num');
+      if (!/^\d{5}$/.test(a.cp)) return showCoError('Escribe tu código postal (5 números).', '#co-cp');
+      if (!a.colonia) return showCoError('Escribe tu colonia.', '#co-col');
+    }
     if (!CO.pay) return showCoError('Elige cómo vas a pagar.', '#co-pay');
+    const digits = coPhone.value.replace(/\D/g, '');
+    if ((CO.mode === 'delivery' || CO.pay === 'transfer') && digits.length < 10) return showCoError('Escribe un teléfono de 10 dígitos para avisarte de tu pedido.', '#co-phone');
     return true;
   }
 
@@ -1123,7 +1160,7 @@
     const d = CO.mode === 'delivery';
     const payLabel = { cash: d ? 'Efectivo (al recibir)' : 'Efectivo (al recoger)', card: d ? 'Tarjeta (favor de llevar la terminal)' : 'Tarjeta (con terminal al recoger)', transfer: 'Transferencia (mando mi comprobante por aquí)' }[CO.pay] || '';
     const lines = [d ? 'Entrega: A domicilio (el envío se cobra por separado)' : `Entrega: Recoger en ${placeText()}`];
-    if (d) lines.push(`Dirección: ${coAddress.value.trim()}`);
+    if (d) lines.push(`Dirección: ${addrString()}`);
     lines.push(`Pago: ${payLabel}`);
     return {
       intro: name ? `Soy ${name}. ` : '',
@@ -1135,8 +1172,9 @@
 
   function resetCheckout() {
     CO.mode = ''; CO.place = ''; CO.pay = '';
-    coAddress.value = '';
+    Object.values(AF).forEach((el) => { el.value = ''; });
     store.set(ADDR_KEY, '');
+    paintAddrSum();
     $('#co-error').hidden = true;
     renderCheckout();
   }
@@ -1157,7 +1195,8 @@
     (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast('CLABE copiada ✅'), () => toast(`CLABE: ${v}`));
   });
   coName.addEventListener('input', () => { store.set(NAME_KEY, coName.value); $('#co-error').hidden = true; });
-  coAddress.addEventListener('input', () => { store.set(ADDR_KEY, coAddress.value); $('#co-error').hidden = true; });
+  Object.values(AF).forEach((el) => el.addEventListener('input', () => { store.set(ADDR_KEY, JSON.stringify(addrParts())); paintAddrSum(); $('#co-error').hidden = true; }));
+  coPhone.addEventListener('input', () => { store.set(PHONE_KEY, coPhone.value); $('#co-error').hidden = true; });
 
   onCartRender = renderCheckout;
   renderPuestos();
@@ -1530,25 +1569,28 @@
   }
 
   function saveOrderRemote(code) {
-    const d = orderDetailsFn();
     const delivery = CO.mode === 'delivery';
     const o = {
       code, createdAt: Date.now(), date: monterreyDate(),
       name: coName.value.trim().slice(0, 60),
+      phone: coPhone.value.trim().slice(0, 20),
       mode: delivery ? 'delivery' : 'pickup',
       placeId: delivery ? '' : CO.place,
       place: delivery ? '' : placeText().slice(0, 120),
-      address: delivery ? coAddress.value.trim().slice(0, 300) : '',
+      address: delivery ? addrString().slice(0, 300) : '',
+      addr: delivery ? addrParts() : {},
       pay: CO.pay || '',
-      items: cart.map((i) => ({ name: i.name, qty: i.qty, price: i.price, lines: i.lines.slice(0, 30) })),
+      items: cart.map((i) => ({ name: i.name, qty: i.qty, price: i.price, lines: i.lines.slice(0, 30), spec: i.spec })),
       subtotal: cartSubtotal(), total: cartSubtotal(),
       notes: cartNotes.value.trim().slice(0, 500),
       status: 'nuevo', source: 'web'
     };
-    fetch(`${FS_BASE}/orders?documentId=${encodeURIComponent(code)}&key=${FB.key}`, {
-      method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+    const ctrl = 'AbortController' in window ? new AbortController() : null;
+    const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, 20000);
+    return fetch(`${FS_BASE}/orders?documentId=${encodeURIComponent(code)}&key=${FB.key}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl ? ctrl.signal : undefined,
       body: JSON.stringify({ fields: fsEncode(o).mapValue.fields })
-    }).catch(() => {});
+    }).then((r) => { clearTimeout(timer); return r.ok || r.status === 409; }).catch(() => { clearTimeout(timer); return false; });
   }
 
   loadRemote();
