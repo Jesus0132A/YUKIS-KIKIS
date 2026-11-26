@@ -161,3 +161,18 @@ textarea { resize: vertical; min-height: 70px; }
 .fsb { border: 3px solid var(--line); background: #fff; border-radius: 14px; padding: 8px; font-weight: 800; cursor: pointer; }
 .fsb.on { background: var(--ink); color: #fff; border-color: var(--ink); }
 .tabs button { font-size: .66rem; }
+
+/* v5: dónde estás, vistas, lista */
+.atchip { margin-left: auto; margin-right: 10px; border: 0; border-radius: 999px; padding: 6px 12px; font: inherit; font-weight: 800; font-size: .78rem; background: #fff; color: var(--blue); cursor: pointer; max-width: 55vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.atchip.warn { background: #ffd23f; color: #3a2d00; }
+.chip.place { border-color: var(--blue); }
+.chip.place.on { background: var(--blue); border-color: var(--blue); }
+.spots { display: grid; gap: 8px; margin: 10px 0; }
+.spot { border: 2px solid var(--line); background: #fff; border-radius: 14px; padding: 14px; font: inherit; font-weight: 800; text-align: left; cursor: pointer; }
+.spot.on { background: var(--blue); color: #fff; border-color: var(--blue); }
+.sel { width: 100%; padding: 10px; border: 2px solid var(--line); border-radius: 12px; font: inherit; background: #fff; }
+.chkcat { border-top: 1px solid var(--line); padding: 6px 0; }
+.chkcat summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
+.chkcat .check { display: flex; align-items: center; gap: 8px; padding: 7px 0; }
+.chkcat .check span { flex: 1; }
+.x2 { border: 0; background: transparent; color: #b00020; font-size: 1rem; cursor: pointer; padding: 4px 8px; }

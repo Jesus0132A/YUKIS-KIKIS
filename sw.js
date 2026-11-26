@@ -1,5 +1,5 @@
 /* Service worker del panel: red primero, caché de respaldo (para abrir sin conexión). */
-const CACHE = 'yk-admin-v3';
+const CACHE = 'yk-admin-v4';
 self.addEventListener('install', (e) => { self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

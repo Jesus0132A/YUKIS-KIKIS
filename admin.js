@@ -19,7 +19,7 @@ const auth = getAuth(app);
 const db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });   // funciona mejor con datos móviles (4G)
 
 const TZ = 'America/Monterrey';
-const SITE_URL = './index.html';
+const SITE_URL = location.pathname.includes('/admin/') ? '../index.html' : './index.html';
 const PUESTOS = Array.isArray(window.YK_PUESTOS) ? window.YK_PUESTOS : [];
 const DAY_NAMES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 const STATUSES = [['nuevo', 'Nuevo'], ['preparando', 'Preparando'], ['listo', 'Listo'], ['entregado', 'Entregado']];
@@ -64,7 +64,7 @@ function fmtDate(ms) {
 /* ---------- Estado ---------- */
 const S = {
   user: null, tab: 'orders', filter: 'active', orders: [], ordersReady: false, config: {}, configReady: false,
-  unsubs: [], sound: store.get('yk_sound') !== '0', draft: null, ed: null, priceDraft: null, noticeDraft: null, online: true
+  unsubs: [], at: null, view: store.get('yk_view') || 'all', chk: { checked: {}, custom: {} }, chkOpen: new Set(), sound: store.get('yk_sound') !== '0', draft: null, ed: null, priceDraft: null, noticeDraft: null, online: true
 };
 let toastTimer;
 function toast(msg) {
@@ -114,12 +114,14 @@ onAuthStateChanged(auth, (user) => {
   S.unsubs = []; S.orders = []; S.ordersReady = false; S.configReady = false;
   loginEl.hidden = !!user; appEl.hidden = !user;
   if (!user) return;
-  subscribe();
-  render();
+  loadAt(); subscribe();
+  render(); updateAtChip();
+  if (!atToday()) openWhere();
 });
 
 function subscribe() {
   const onErr = (e) => { S.online = false; setConn(); toast(errText(e)); };
+  subscribeChecklist();
   S.unsubs.push(onSnapshot(doc(db, 'config', 'site'), (snap) => {
     const first = !S.configReady; S.config = (snap.exists() ? snap.data() : {}) || {}; S.configReady = true; S.online = true; setConn();
     if (first || S.tab === 'stalls') render();
@@ -141,6 +143,16 @@ function subscribe() {
     assignNumbers();
     if (S.tab === 'orders' && $('#sheet').hidden) render();   // no pisa la hoja abierta ni lo que escribes en otras pestañas
   }, onErr));
+}
+function subscribeChecklist() {
+  try {
+    S.unsubs.push(onSnapshot(doc(db, 'private', 'checklist'), (snap) => {
+      const d = snap.exists() ? snap.data() : {};
+      S.chk = { checked: d.checked || {}, custom: d.custom || {} };
+      const ae = document.activeElement;
+      if (S.tab === 'more' && !(ae && ae.closest && ae.closest('.chk'))) render();
+    }, () => { /* sin permiso todavía: la lista sigue funcionando en este equipo */ }));
+  } catch (_) { /* ignore */ }
 }
 function setConn() { const c = $('#conn'); c.classList.toggle('off', !S.online || !navigator.onLine); }
 window.addEventListener('online', () => { setConn(); }); window.addEventListener('offline', setConn);
@@ -177,12 +189,47 @@ const payTag = (o) => (o.status === 'cancelado' ? '' : o.paid ? '<span class="ta
 const addrString = (a) => [a.calle && `${a.calle}${a.numero ? ' #' + a.numero : ''}`, a.colonia && `Col. ${a.colonia}`, a.cp && `C.P. ${a.cp}`, a.ref && `Ref: ${a.ref}`].filter(Boolean).join(', ');
 const clean = (x) => JSON.parse(JSON.stringify(x));
 
+/* ---------- Dónde estamos hoy (local / carritos / puestos) ---------- */
+const LOCAL_SPOT = { id: 'local', short: 'Nuestro local' };
+const stallsOf = (day) => PUESTOS.filter((s) => s.day === day);
+const allSpots = () => [LOCAL_SPOT, ...PUESTOS.map((s) => ({ id: s.id, short: s.short || s.name }))];
+const spotName = (id, fb) => (id === 'local' ? 'Nuestro local' : id === 'domicilio' ? 'Domicilio' : ((allSpots().find((s) => s.id === id) || {}).short || fb || id || 'Sin lugar'));
+const orderSpot = (o) => (o.mode === 'delivery' ? 'domicilio' : (o.placeId || 'otro'));
+const todaySpots = () => [LOCAL_SPOT, ...stallsOf(todayDay()).map((s) => ({ id: s.id, short: s.short || s.name }))];
+function loadAt() { try { const a = JSON.parse(store.get('yk_at') || 'null'); S.at = a && a.date === todayStr() ? a : null; } catch (_) { S.at = null; } }
+function atToday() { if (S.at && S.at.date !== todayStr()) S.at = null; return S.at ? S.at.id : ''; }
+function setAt(id) { S.at = { id, date: todayStr() }; store.set('yk_at', JSON.stringify(S.at)); updateAtChip(); }
+function updateAtChip() {
+  const c = $('#at-chip'); if (!c) return;
+  const id = atToday();
+  c.textContent = id ? '📍 ' + spotName(id) : '📍 ¿Dónde estás?';
+  c.classList.toggle('warn', !id);
+}
+function setView(v) { S.view = v || 'all'; store.set('yk_view', S.view); }
+const filterView = (list) => (S.view === 'all' ? list : list.filter((o) => orderSpot(o) === S.view));
+const viewLabel = () => (S.view === 'all' ? 'Todos los puestos y el local' : spotName(S.view));
+const viewChoices = () => [['all', 'Todos'], ...allSpots().map((s) => [s.id, s.short]), ['domicilio', 'Domicilio']];
+const viewChips = () => `<div class="chips">${viewChoices().map(([id, l]) => `<button class="chip place ${S.view === id ? 'on' : ''}" data-view="${esc(id)}">${esc(l)}</button>`).join('')}</div>`;
+function openWhere() {
+  S.where = true; S.ed = null;
+  const cur = atToday(), today = todaySpots(), tIds = new Set(today.map((s) => s.id));
+  const btn = (s) => `<button class="spot ${cur === s.id ? 'on' : ''}" data-at="${esc(s.id)}">${s.id === 'local' ? '🏠' : '🛒'} ${esc(s.short)}${cur === s.id ? ' ✓' : ''}</button>`;
+  const others = allSpots().filter((s) => !tIds.has(s.id));
+  $('#sheet2 .sheet-card').innerHTML = `<div class="sheet-head"><h2>📍 ¿Dónde estás hoy?</h2><button class="x" data-where-close aria-label="Cerrar">✕</button></div>
+    <p class="muted">Los pedidos que crees desde el panel se anotarán en este lugar. Hoy es ${esc(DAY_NAMES[todayDay()])}.</p>
+    <div class="spots">${today.map(btn).join('')}</div>
+    ${others.length ? `<details class="card"><summary>Otro día / otro puesto</summary><div class="spots">${others.map(btn).join('')}</div></details>` : ''}`;
+  $('#sheet2').hidden = false;
+}
+function closeWhere() { S.where = false; $('#sheet2').hidden = true; }
+
 function viewOrders() {
   const t = todayStr();
-  const today = S.orders.filter((o) => o.date === t && o.status !== 'cancelado');
+  const mine = filterView(S.orders);
+  const today = mine.filter((o) => o.date === t && o.status !== 'cancelado');
   const sales = today.reduce((a, o) => a + (Number(o.total) || 0), 0);
   const f = S.filter;
-  let list = S.orders.filter((o) => (f === 'all' ? true : f === 'active' ? isActive(o) : f === 'done' ? o.status === 'entregado' : o.status === 'cancelado'));
+  let list = mine.filter((o) => (f === 'all' ? true : f === 'active' ? isActive(o) : f === 'done' ? o.status === 'entregado' : o.status === 'cancelado'));
   if (f === 'active') list = list.slice().sort((a, b) => a.createdAt - b.createdAt);   // el más antiguo primero
   let lastDate = '';
   const rows = list.map((o) => {
@@ -190,15 +237,16 @@ function viewOrders() {
     lastDate = o.date;
     return head + orderCard(o);
   }).join('');
-  const chip = ([id, label]) => `<button class="chip ${f === id ? 'on' : ''}" data-filter="${id}">${label}${id === 'active' ? ` (${S.orders.filter(isActive).length})` : ''}</button>`;
+  const chip = ([id, label]) => `<button class="chip ${f === id ? 'on' : ''}" data-filter="${id}">${label}${id === 'active' ? ` (${mine.filter(isActive).length})` : ''}</button>`;
   return `<button class="btn yellow" data-act="new-order" style="width:100%">➕ Nuevo pedido (hacerlo desde aquí)</button>
-    <div class="stats"><div class="stat"><b>${today.length}</b><small>Pedidos hoy</small></div><div class="stat"><b>${money(sales)}</b><small>Ventas hoy</small></div></div>
+    ${viewChips()}
+    <div class="stats"><div class="stat"><b>${today.length}</b><small>Pedidos hoy · ${esc(S.view === 'all' ? 'todos' : viewLabel())}</small></div><div class="stat"><b>${money(sales)}</b><small>Ventas hoy</small></div></div>
     <div class="chips">${FILTERS.map(chip).join('')}</div>
     ${!S.ordersReady ? '<p class="empty">Cargando…</p>' : rows || '<p class="empty">No hay pedidos aquí todavía. 🧇</p>'}`;
 }
 function orderCard(o) {
   const items = (o.items || []).map((i) => `${i.qty}× ${i.name}`).join(', ');
-  const where = o.mode === 'delivery' ? '🛵 Domicilio' : `🛍️ ${o.place || 'Recoger'}`;
+  const where = o.mode === 'delivery' ? '🛵 Domicilio' : `🛍️ ${spotName(orderSpot(o), o.place)}`;
   const done = (o.items || []).filter((i) => i.done).length, tot = (o.items || []).length;
   return `<button class="order s-${esc(o.status)}" data-order="${esc(o.code)}">
     <div class="row"><span class="code">${esc(numLabel(o))}${o.name ? ' · ' + esc(o.name) : ''}</span><span class="total">${money(o.total)}</span></div>
@@ -246,17 +294,17 @@ function openOrder(code) {
   drawSheet(); $('#sheet').hidden = false;
 }
 function openNew() {
-  S.draft = { isNew: true, name: '', phone: '', mode: 'pickup', placeId: 'local', place: 'Nuestro local', address: '', addr: {}, pay: 'cash', paid: false, items: [], notes: '', adminNotes: '', extraCharge: 0, status: 'nuevo', source: 'local', date: todayStr() };
+  S.draft = { isNew: true, name: '', phone: '', mode: 'pickup', placeId: atToday() || 'local', place: spotName(atToday() || 'local'), address: '', addr: {}, pay: 'cash', paid: false, items: [], notes: '', adminNotes: '', extraCharge: 0, status: 'nuevo', source: 'local', date: todayStr() };
   drawSheet(); $('#sheet').hidden = false;
 }
-function closeSheet() { $('#sheet').hidden = true; $('#sheet2').hidden = true; S.draft = null; S.ed = null; render(); }
+function closeSheet() { $('#sheet').hidden = true; $('#sheet2').hidden = true; S.where = false; S.draft = null; S.ed = null; render(); }
 function calc(d) {
   const sub = d.items.reduce((a, i) => a + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
   return { sub, total: sub + (Number(d.extraCharge) || 0) };
 }
 function placeOptions() {
-  const d = todayDay();
-  return [['local', 'Nuestro local'], ...PUESTOS.filter((s) => s.day === d).map((s) => [s.id, `Puesto ${s.market} · ${s.name}`])];
+  const t = todaySpots(), ids = new Set(t.map((s) => s.id));
+  return [...t, ...allSpots().filter((s) => !ids.has(s.id))].map((s) => [s.id, s.short]);
 }
 function drawSheet() {
   const d = S.draft; const c = calc(d);
@@ -481,11 +529,11 @@ function viewStats() {
   const t = todayStr();
   const range = S.range || '7';
   const from = range === 'today' ? t : range === '30' ? addDays(t, -29) : range === 'all' ? '0000-00-00' : addDays(t, -6);
-  const valid = S.orders.filter((o) => o.status !== 'cancelado');
+  const valid = filterView(S.orders).filter((o) => o.status !== 'cancelado');
   const list = valid.filter((o) => o.date >= from && o.date <= t);
-  const cancelled = S.orders.filter((o) => o.status === 'cancelado' && o.date >= from).length;
+  const cancelled = filterView(S.orders).filter((o) => o.status === 'cancelado' && o.date >= from).length;
   const sales = list.reduce((a, o) => a + (Number(o.total) || 0), 0);
-  const cats = {}, prods = {}, combos = {}, places = {}, pays = {}, perDay = {}, hours = {};
+  const cats = {}, prods = {}, combos = {}, places = {}, placeN = {}, pays = {}, perDay = {}, hours = {};
   list.forEach((o) => {
     (o.items || []).forEach((i) => {
       const q = Number(i.qty) || 0;
@@ -493,8 +541,8 @@ function viewStats() {
       prods[i.name] = (prods[i.name] || 0) + q;
       if ((i.lines || []).length) { const k = i.name + ': ' + i.lines.join(' + '); combos[k] = (combos[k] || 0) + q; }
     });
-    const pl = o.mode === 'delivery' ? 'Domicilio' : (o.place || 'Sin lugar');
-    places[pl] = (places[pl] || 0) + (Number(o.total) || 0);
+    const pl = spotName(orderSpot(o), o.place);
+    places[pl] = (places[pl] || 0) + (Number(o.total) || 0); placeN[pl] = (placeN[pl] || 0) + 1;
     pays[PAY_LABEL[o.pay] || 'Sin definir'] = (pays[PAY_LABEL[o.pay] || 'Sin definir'] || 0) + (Number(o.total) || 0);
     perDay[o.date] = (perDay[o.date] || 0) + (Number(o.total) || 0);
     try { const h = new Intl.DateTimeFormat('es-MX', { timeZone: TZ, hour: 'numeric', hour12: false }).format(new Date(o.createdAt)); hours[h + ':00'] = (hours[h + ':00'] || 0) + 1; } catch (_) { /* ignore */ }
@@ -510,7 +558,8 @@ function viewStats() {
   });
   const chip = (id, l) => `<button class="chip ${range === id ? 'on' : ''}" data-range="${id}">${l}</button>`;
   const dayRows = Object.entries(perDay).sort().slice(-14).map(([d, v]) => [d.slice(5), v]);
-  return `<div class="chips">${chip('today', 'Hoy')}${chip('7', '7 días')}${chip('30', '30 días')}${chip('all', 'Todo')}</div>
+  return `${viewChips()}<p class="muted" style="margin:6px 0">Viendo: <b>${esc(viewLabel())}</b></p>
+    <div class="chips">${chip('today', 'Hoy')}${chip('7', '7 días')}${chip('30', '30 días')}${chip('all', 'Todo')}</div>
     <div class="stats"><div class="stat"><b>${money(sales)}</b><small>Ventas</small></div><div class="stat"><b>${list.length}</b><small>Pedidos</small></div>
       <div class="stat"><b>${crepas}</b><small>Crepas vendidas</small></div><div class="stat"><b>${money(list.length ? sales / list.length : 0)}</b><small>Ticket promedio</small></div></div>
     ${cancelled ? `<p class="muted">Cancelados en el periodo: ${cancelled} (no cuentan en ventas)</p>` : ''}
@@ -520,21 +569,60 @@ function viewStats() {
     <div class="card"><h2>Más vendidos</h2>${bars(top(prods, 6), (v) => v + ' pz')}</div>
     <div class="card"><h2>🏆 Combinaciones más pedidas</h2>${bars(top(combos, 5), (v) => v + '×')}</div>
     <div class="card"><h2>Ventas por puesto / lugar</h2>${bars(top(places, 8), money)}</div>
+    <div class="card"><h2>Pedidos por puesto / lugar</h2>${bars(top(placeN, 8), (v) => v + ' ped.')}</div>
     <div class="card"><h2>Método de pago</h2>${bars(top(pays, 4), money)}</div>
     <div class="card"><h2>Ventas por día</h2>${bars(dayRows, money)}</div>
     <div class="card"><h2>Horas con más pedidos</h2>${bars(top(hours, 5), (v) => v + ' ped.')}</div>`;
 }
 
+
+/* ---------- Lista de recordatorio (no obligatoria) ---------- */
+const CHECK = [
+  ['🍽️ Desechables y servicio', [['platos-comer', 'Platos para comer'], ['platos-llevar', 'Platos para llevar'], ['tenedores', 'Tenedores'], ['cucharas', 'Cucharas'], ['popotes', 'Popotes'], ['serv-clientes', 'Servilletas para clientes'], ['serv-fresas', 'Servilletas para fresas'], ['conos', 'Conos para crepas']]],
+  ['🥤 Vasos', [['vy-chico', 'Vasos Yuki chico'], ['vy-mediano', 'Vasos Yuki mediano'], ['vy-grande', 'Vasos Yuki grande'], ['vf-chico', 'Vasos fresas chico'], ['vf-grande', 'Vasos fresas grande'], ['vf-jumbo', 'Vasos fresas jumbo']]],
+  ['🍓 Ingredientes', [['fresas', 'Fresas'], ['crema-fresas', 'Crema para fresas'], ['mezcla-crepas', 'Mezcla de crepas'], ['mezcla-waffles', 'Mezcla de waffles'], ['sabores-yuki', 'Sabores de yukis'], ['nutellas', 'Nutellas'], ['hersheys', 'Hersheys'], ['lechera', 'Lechera'], ['chispas', 'Chispas'], ['aderezos', 'Aderezos'], ['jamon', 'Jamón'], ['philadelphia', 'Philadelphia'], ['aceite', 'Aceite'], ['leche', 'Leche'], ['mantequilla', 'Mantequilla']]],
+  ['🧤 Higiene', [['guantes', 'Guantes'], ['cubrebocas', 'Cubrebocas'], ['gel', 'Gel']]],
+  ['🛒 Puesto y equipo', [['kit', 'Kit para crepas y waffle'], ['cables', 'Cables / luz'], ['cinta', 'Cinta'], ['cortina', 'Cortina para el sol (puestos)'], ['focos', 'Focos'], ['cambio', 'Cambio para la caja']]]
+];
+const slug = (s) => 'c' + String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '').slice(0, 40);
+const chkItems = (ci) => [...CHECK[ci][1], ...((S.chk.custom[ci] || []).map((n) => [slug(n), n, true]))];
+function chkCard() {
+  let total = 0, got = 0;
+  const cats = CHECK.map((c, ci) => {
+    const items = chkItems(ci), n = items.filter(([id]) => S.chk.checked[id]).length;
+    total += items.length; got += n;
+    return `<details class="chkcat" data-cat="${ci}" ${S.chkOpen.has(ci) ? 'open' : ''}><summary>${esc(c[0])} <b>${n}/${items.length}</b></summary>
+      ${items.map(([id, l, cu]) => `<label class="check"><input type="checkbox" data-chk="${esc(id)}" ${S.chk.checked[id] ? 'checked' : ''} /> <span>${esc(l)}</span>${cu ? `<button class="x2" data-chk-del="${ci}|${esc(l)}" aria-label="Quitar">✕</button>` : ''}</label>`).join('')}
+    </details>`;
+  }).join('');
+  return `<div class="card chk"><h2>🧾 Lista de recordatorio <small class="muted">${got}/${total}</small></h2>
+    <p class="muted">Solo es para recordar qué llevar. No es obligatoria.</p>${cats}
+    <div class="grid2" style="margin-top:8px"><label class="field">Agregar a<select id="chk-cat">${CHECK.map((c, ci) => `<option value="${ci}">${esc(c[0])}</option>`).join('')}</select></label>
+      <label class="field">Artículo<input id="chk-new" maxlength="40" placeholder="Ej. Tapas" /></label></div>
+    <button class="btn small" data-act="chk-add">➕ Agregar a la lista</button>
+    <button class="btn small" data-act="chk-reset">♻️ Reiniciar (desmarcar todo)</button></div>`;
+}
+const chkRef = () => doc(db, 'private', 'checklist');
+async function chkSave(patch, merge = true) { try { await setDoc(chkRef(), patch, { merge }); } catch (ex) { toast(/permission|insufficient/i.test(String(ex && (ex.code + ex.message))) ? 'Para guardar la lista, publica de nuevo las reglas de Firestore (incluye private/).' : errText(ex)); } }
+
 /* ---------- Más ---------- */
 function viewMore() {
   const n = S.noticeDraft || S.config.notice || { active: false, text: '' };
-  return `<div class="card"><h2>📣 Aviso en la página</h2>
+  const at = atToday();
+  return `<div class="card"><h2>📍 ¿Dónde estás hoy?</h2>
+      <p class="muted">Aquí se anotan los pedidos que creas desde el panel (carrito, puesto o local).</p>
+      <p><b>${at ? esc(spotName(at)) : 'Sin elegir'}</b></p><button class="btn small yellow" data-act="where">Cambiar lugar</button></div>
+    <div class="card"><h2>👁 Ver pedidos de</h2>
+      <p class="muted">Cambia la vista de Pedidos y Stats sin importar el día. “Todos” muestra todo el historial.</p>
+      <select id="view-sel" class="sel">${viewChoices().map(([id, l]) => `<option value="${esc(id)}" ${S.view === id ? 'selected' : ''}>${esc(id === 'all' ? 'Todos (general)' : l)}</option>`).join('')}</select></div>
+    <div class="card"><h2>📣 Aviso en la página</h2>
       <p class="muted">Aparece como barra amarilla arriba del sitio (ej. “Hoy cerramos temprano”).</p>
       <textarea id="n-text" maxlength="240" placeholder="Escribe el aviso…">${esc(n.text)}</textarea>
       <label class="check"><input id="n-active" type="checkbox" ${n.active ? 'checked' : ''} /> Mostrar aviso</label>
       <button class="btn primary" data-act="save-notice">Guardar aviso</button></div>
     <div class="card"><h2>🔔 Alertas</h2><label class="check"><input id="snd" type="checkbox" ${S.sound ? 'checked' : ''} /> Sonido al llegar un pedido nuevo</label></div>
     <div class="card"><h2>🔠 Tamaño de letra</h2><div class="switch3">${[['normal', 'A'], ['grande', 'A+'], ['muy-grande', 'A++']].map(([k, l]) => `<button class="fsb ${S.fs === k ? 'on' : ''}" data-fs="${k}" style="font-size:${k === 'normal' ? 1 : k === 'grande' ? 1.2 : 1.4}rem">${l}</button>`).join('')}</div></div>
+    ${chkCard()}
     <div class="card"><h2>Cuenta</h2><p class="muted">${esc(S.user && S.user.email)}</p>
       <a class="btn" style="text-align:center;text-decoration:none" href="${SITE_URL}" target="_blank" rel="noopener">Ver la página</a>
       <button class="btn danger" data-act="logout">Cerrar sesión</button></div>`;
@@ -543,6 +631,18 @@ function viewMore() {
 /* ---------- Eventos ---------- */
 document.addEventListener('click', async (e) => {
   const t = e.target;
+
+  /* dónde estás */
+  if (S.where && !$('#sheet2').hidden) {
+    const at = t.closest('[data-at]');
+    if (at) { setAt(at.dataset.at); closeWhere(); toast('Estás en: ' + spotName(at.dataset.at)); return render(); }
+    if (t.closest('[data-where-close]') || t === $('#sheet2 .sheet-back')) return closeWhere();
+    return;
+  }
+  if (t.closest('#at-chip') || t.closest('[data-act="where"]')) return openWhere();
+  const vw = t.closest('[data-view]'); if (vw) { setView(vw.dataset.view); return render(); }
+  const cd = t.closest('[data-chk-del]');
+  if (cd) { e.preventDefault(); const [ci, nm] = cd.dataset.chkDel.split('|'); const cur = { ...S.chk.custom }; cur[ci] = (cur[ci] || []).filter((x) => x !== nm); S.chk.custom = cur; render(); return chkSave({ custom: cur }); }
 
   /* editor de producto */
   if (S.ed && !$('#sheet2').hidden) {
@@ -642,15 +742,26 @@ document.addEventListener('click', async (e) => {
   } else if (act === 'save-notice') {
     const notice = { active: $('#n-active').checked, text: $('#n-text').value.trim() };
     try { await setDoc(doc(db, 'config', 'site'), { notice }, { merge: true }); S.noticeDraft = null; toast(notice.active && notice.text ? 'Aviso publicado ✅' : 'Aviso guardado (oculto)'); } catch (ex) { toast(errText(ex)); }
+  } else if (act === 'chk-add') {
+    const nm = $('#chk-new').value.trim(), ci = $('#chk-cat').value;
+    if (!nm) return toast('Escribe el artículo');
+    const cur = { ...S.chk.custom }; cur[ci] = [...(cur[ci] || [])]; if (!cur[ci].includes(nm)) cur[ci].push(nm);
+    S.chk.custom = cur; S.chkOpen.add(+ci); render(); await chkSave({ custom: cur });
+  } else if (act === 'chk-reset') {
+    if (!window.confirm('¿Desmarcar toda la lista?')) return;
+    S.chk.checked = {}; render(); await chkSave({ checked: {}, custom: S.chk.custom }, false);
   } else if (act === 'logout') {
     await signOut(auth);
   }
 });
-document.addEventListener('click', (e) => { if (e.target.classList && e.target.classList.contains('sheet-back')) { if (S.ed && !$('#sheet2').hidden) { $('#sheet2').hidden = true; S.ed = null; } else if (S.draft) closeSheet(); } });
+document.addEventListener('click', (e) => { if (e.target.classList && e.target.classList.contains('sheet-back')) { if (S.where && !$('#sheet2').hidden) closeWhere(); else if (S.ed && !$('#sheet2').hidden) { $('#sheet2').hidden = true; S.ed = null; } else if (S.draft) closeSheet(); } });
 document.addEventListener('input', (e) => {
   if (S.ed && e.target.id === 'ed-price') { S.ed.touched = true; S.ed.price = e.target.value; }
 });
+document.addEventListener('toggle', (e) => { const d = e.target; if (d && d.classList && d.classList.contains('chkcat')) { const ci = +d.dataset.cat; if (d.open) S.chkOpen.add(ci); else S.chkOpen.delete(ci); } }, true);
 document.addEventListener('change', (e) => {
+  if (e.target.id === 'view-sel') { setView(e.target.value); toast('Vista: ' + viewLabel()); }
+  if (e.target.dataset && e.target.dataset.chk) { const id = e.target.dataset.chk, v = e.target.checked; S.chk.checked = { ...S.chk.checked, [id]: v }; chkSave({ checked: { [id]: v } }); const c = e.target.closest('.chk'); if (c) { const open = new Set(S.chkOpen); render(); } }
   if (e.target.id === 'snd') { S.sound = e.target.checked; store.set('yk_sound', S.sound ? '1' : '0'); if (S.sound) beep(); }
   if (S.draft && !$('#sheet').hidden && ['mode'].includes(e.target.dataset.f)) { readSheetFields(); drawSheet(); }
 });

@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-title" content="YK Panel" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./admin.css?v=4" />
+  <link rel="stylesheet" href="./admin.css?v=5" />
 </head>
 <body>
   <!-- Login -->
@@ -34,6 +34,7 @@
   <div id="app" hidden>
     <header class="top">
       <h1 id="top-title">Pedidos</h1>
+      <button id="at-chip" class="atchip warn" type="button">📍 ¿Dónde estás?</button>
       <span id="conn" class="conn" title="Conexión">●</span>
     </header>
     <main id="view" class="view"></main>
@@ -60,6 +61,6 @@
   <script src="./puestos.js"></script>
   <script>if(!window.YK_PUESTOS)document.write('<script src="../puestos.js"><\/script>')</script>
   <script src="./catalog.js?v=5"></script>
-  <script type="module" src="./admin.js?v=4"></script>
+  <script type="module" src="./admin.js?v=5"></script>
 </body>
 </html>

@@ -822,6 +822,7 @@
   let sending = false;
   let pendingCode = '';
   let pendingNum = null;
+  let CO_LAST_PLACE = '';
   async function sendOrder() {
     if (sending) return;
     sending = true;
@@ -842,6 +843,7 @@
       return;
     }
     pendingCode = '';
+    CO_LAST_PLACE = CO.mode === 'pickup' ? placeText() : '';
     cart = [];
     cartNotes.value = '';
     store.set(NOTES_KEY, '');
@@ -850,6 +852,8 @@
     renderCart();
     resetBuilder();
     const oc = $('#order-code');
+    const os = $('#order-sub');
+    if (os) os.textContent = CO_LAST_PLACE ? `Lo recoges en: ${CO_LAST_PLACE}. Ya lo estamos preparando; si necesitamos confirmar algo, te contactamos.` : 'Ya lo estamos preparando. Si necesitamos confirmar algo, te contactamos.';
     if (oc) oc.textContent = res.num ? `Tu pedido es el número ${res.num} de hoy` : `Tu código de pedido: #${code}`;
     clearTimeout(orderTimer);
     showModal(orderModal, '#order-more');
@@ -1086,7 +1090,7 @@
     const opts = [{ id: 'local', label: CONFIG.localLabel, ok: true, tone: loc.open ? 'open' : 'idle', status: loc.text }];
     PUESTOS.filter((s) => s.day === now.day).forEach((s) => {
       const st = stallState(s, now);
-      opts.push({ id: s.id, label: `Puesto ${s.market} · ${s.name}`, ok: st.pickup, tone: st.tone, status: st.pickup ? st.chip : st.chip });
+      opts.push({ id: s.id, label: `${s.name} · ${s.market}`, ok: st.pickup, tone: st.tone, status: st.pickup ? st.chip : st.chip });
     });
     return opts;
   }
@@ -1124,7 +1128,8 @@
     $('#co-pickup').innerHTML = opts.map((o) =>
       `<label class="co-place tone-${o.tone}${o.ok ? '' : ' is-off'}"><input type="radio" name="co-place" value="${esc(o.id)}"${CO.place === o.id ? ' checked' : ''}${o.ok ? '' : ' disabled'} />` +
       `<span><b>${esc(o.label)}</b><small>${esc(o.status)}</small></span></label>`).join('') +
-      (lost ? '<p class="co-lost">El lugar que elegiste ya no está disponible. Elige otro, por favor 🙏</p>' : '');
+      (lost ? '<p class="co-lost">El lugar que elegiste ya no está disponible. Elige otro, por favor 🙏</p>' : '') +
+      (CO.place && opts.some((o) => o.id === CO.place) ? `<p class="co-place-sum">📍 Tu pedido se prepara en: <b>${esc(opts.find((o) => o.id === CO.place).label)}</b></p>` : '');
     $('#co-address-wrap').hidden = CO.mode !== 'delivery';
     $('#co-pay').innerHTML = PAYS.map((p) => pill('co-pay', p.id, CO.pay === p.id, p.icon, p.label)).join('');
     $('#co-pay-hint').innerHTML = payHint();

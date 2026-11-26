@@ -1,62 +1,12 @@
-APP DE ADMINISTRACION YUKIS KIKIS (Etapa 1)
-===========================================
+YUKIS KIKIS - ACTUALIZACION v22 (puestos, vistas y lista)
 
-PASO 1 - Firebase (consola de Firebase, proyecto "yukis-kikis")
-  a) Build > Firestore Database > "Crear base de datos" (modo producción, región us-east1 o la más cercana).
-     (Es distinta de "Realtime Database": necesitamos Firestore.)
-  b) Build > Authentication > "Comenzar" > Método de acceso > Correo electrónico/contraseña > Habilitar.
-  c) Authentication > Usuarios > "Agregar usuario": correo angelpalomino72.ap@gmail.com + una contraseña tuya.
-     (Authentication > Configuración > "Acciones del usuario": desactiva "Permitir que los usuarios se registren".)
-  d) Firestore > pestaña "Reglas": borra todo, pega el contenido de firestore.rules y pulsa "Publicar".
-  e) Authentication > Configuración > Dominios autorizados: agrega tu dominio de GitHub Pages
-     (ej. TUUSUARIO.github.io).
+1) Sube TODOS los archivos a GitHub (reemplazando los anteriores), junto con tus fotos/videos que ya tienes.
+2) Firebase > Firestore > Rules: pega el contenido de firestore_rules.txt y Publica (agrega la carpeta "private" para la lista de recordatorio).
+3) En el celular, abre el panel, y si ves lo viejo, cierra la app y vuelve a abrirla (o reinstala).
 
-PASO 2 - Subir archivos a GitHub (mismo repositorio de la página)
-  ESTRUCTURA FINAL (cada index.html es distinto, NO los mezcles):
-     /index.html          <- la página de clientes (el index.html que está FUERA de la carpeta admin)
-     /styles.css  /app.js  /puestos.js
-     /admin/panel.html    <- el panel (ya NO se llama index.html)
-     /admin/admin.js  admin.css  sw.js  manifest.webmanifest  y los 4 iconos .png
-  Si antes subiste el index.html del panel encima del de la página, vuelve a subir el index.html principal del zip.
-  - Reemplaza: index.html, styles.css, app.js
-  - Sube la carpeta nueva completa: admin/  (index.html, admin.js, admin.css, sw.js, manifest.webmanifest, iconos)
-  - puestos.js se queda igual (el panel lo usa para la lista de puestos).
-  - firestore.rules no hace falta subirlo (solo pegarlo en Firebase).
-
-PASO 3 - Instalar la app en el celular
-  - Abre en el celular: https://TUUSUARIO.github.io/TU-REPO/admin/panel.html
-  - Android (Chrome): menú ⋮ > "Instalar app" / "Agregar a pantalla de inicio".
-  - iPhone (Safari): botón Compartir > "Agregar a pantalla de inicio".
-  - Entra con tu correo y contraseña.
-
-QUE HACE
-  Pedidos: llegan en vivo (sonido + aviso), estados Nuevo/Preparando/Listo/Entregado, editar productos y
-           cantidades, envío/ajuste, pagado, notas internas, cancelar con motivo.
-  Puestos: el local y cada puesto de hoy con 3 botones: Abrir ya (si llegas antes de hora) / Cerrado hoy / Horario (automático). Mensaje opcional. Se refleja en la página y se reinicia solo mañana.
-  Precios: cambia cualquier precio; la página lo toma en menos de 1 minuto.
-  Más:     aviso en barra amarilla de la página, sonido, ver página, cerrar sesión.
-
-NOTA: los pedidos de la página siguen yendo a WhatsApp; ahora además se guardan en el panel con un código (#YKXXXX).
-
-
-ETAPA 2 (nueva)
-  - IMPORTANTE: vuelve a pegar firestore.rules en Firebase > Firestore > Reglas > Publicar (ahora permite que TÚ registres ventas rápidas).
-  - Sube/reemplaza: panel.html, admin.js, admin.css (y manifest/sw si quieres).
-  - Pedidos > "Venta rápida": toca productos, elige lugar y pago, "Cobrar". Queda como entregado y pagado.
-  - Stats: ventas, pedidos, crepas vendidas, ticket promedio, pronóstico, productos, combinaciones, por puesto, método de pago, por día y horas pico.
-
-
-ETAPA 3 (esta versión)
-  - Reemplaza TODOS los archivos del zip (nuevo: catalog.js). Pega otra vez firestore.rules en Firebase > Reglas > Publicar.
-  - La página ya NO manda el pedido por WhatsApp: lo guarda directo en el panel. WhatsApp queda solo como contacto.
-  - Pedidos numerados por día (Pedido 1, 2, 3…; se reinicia cada día). Tocar el nombre de un producto lo tacha (opcional).
-  - "Nuevo pedido" en el panel: mismas opciones que la página (tipo, tamaño, toppings, sabores).
-  - Pestañas: Activos, Entregados, Cancelados (se pueden reactivar), Todos.
-  - Más > Tamaño de letra (A, A+, A++).
-
-
-VERSIÓN 4
-  - Vuelve a pegar firestore.rules (ahora incluye el contador de pedidos) y Publicar.
-  - El número del pedido (1, 2, 3… del día) es el mismo para el cliente y para el panel; se reinicia cada día.
-  - Sube TODOS los archivos del zip, sobre todo app.js e index.html (deben ser de la misma versión).
-    Si el video, el mapa o los puestos no cargan, casi siempre es porque app.js o index.html quedaron de una versión anterior.
+NUEVO
+- Arriba del panel aparece "Donde estas?": elige Local, Carrito 1, Carrito 2 (sabados), Penitenciaria o Lunes. Los pedidos nuevos del panel se anotan ahi. Se pregunta al entrar cada dia.
+- Pedidos y Stats: botones Todos / Local / Carrito 1 / Carrito 2 / Penitenciaria / Lunes / Domicilio para ver historial y estadisticas por lugar, sin importar el dia. "Todos" = historial general.
+- Mas: cambiar el lugar de hoy, elegir la vista, y la lista de recordatorio (opcional, con tus propios articulos).
+- Pagina: al pedir se ve en que carrito/local se prepara tu pedido, tambien en la confirmacion.
+- Horarios: Penitenciaria domingo 9:00-15:00 y Lunes 18:00-22:30 (editables en puestos.js).
