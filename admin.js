@@ -19,7 +19,7 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 
 const TZ = 'America/Monterrey';
-const SITE_URL = location.pathname.includes('/admin/') ? './index.html' : './index.html';
+const SITE_URL = './index.html';
 const PUESTOS = Array.isArray(window.YK_PUESTOS) ? window.YK_PUESTOS : [];
 const DAY_NAMES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 const STATUSES = [['nuevo', 'Nuevo'], ['preparando', 'Preparando'], ['listo', 'Listo'], ['entregado', 'Entregado']];
@@ -124,7 +124,7 @@ function subscribe() {
     const first = !S.configReady; S.config = (snap.exists() ? snap.data() : {}) || {}; S.configReady = true; S.online = true; setConn();
     if (first || S.tab === 'stalls') render();
   }, onErr));
-  S.unsubs.push(onSnapshot(query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(300)), (snap) => {
+  S.unsubs.push(onSnapshot(query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(1500)), (snap) => {
     const prev = new Set(S.orders.map((o) => o.code));
     const list = [];
     snap.forEach((d) => list.push({ ...d.data(), code: d.id }));
@@ -160,10 +160,10 @@ $('#tabs').addEventListener('click', (e) => {
 
 function render() {
   if (!S.user) return;
-  const titles = { orders: 'Pedidos', stalls: 'Puestos de hoy', prices: 'Precios', more: 'Más' };
+  const titles = { orders: 'Pedidos', stalls: 'Puestos de hoy', prices: 'Precios', stats: 'Estadísticas', more: 'Más' };
   $('#top-title').textContent = titles[S.tab];
   const v = $('#view');
-  v.innerHTML = ({ orders: viewOrders, stalls: viewStalls, prices: viewPrices, more: viewMore })[S.tab]();
+  v.innerHTML = ({ orders: viewOrders, stalls: viewStalls, prices: viewPrices, stats: viewStats, more: viewMore })[S.tab]();
   updateBadge();
 }
 
@@ -176,7 +176,8 @@ function viewOrders() {
   const f = S.filter;
   const list = S.orders.filter((o) => f === 'all' ? true : f === 'active' ? isActive(o) : f === 'done' ? o.status === 'entregado' : o.status === 'cancelado');
   const chip = (id, label) => `<button class="chip ${f === id ? 'on' : ''}" data-filter="${id}">${label}</button>`;
-  return `<div class="stats"><div class="stat"><b>${today.length}</b><small>Pedidos hoy</small></div><div class="stat"><b>${money(sales)}</b><small>Ventas hoy</small></div></div>
+  return `<button class="btn yellow" data-act="quick-open" style="width:100%">➕ Venta rápida (en el puesto / local)</button>
+    <div class="stats"><div class="stat"><b>${today.length}</b><small>Pedidos hoy</small></div><div class="stat"><b>${money(sales)}</b><small>Ventas hoy</small></div></div>
     <div class="chips">${chip('active', 'Activos')}${chip('all', 'Todos')}${chip('done', 'Entregados')}${chip('cancel', 'Cancelados')}</div>
     ${!S.ordersReady ? '<p class="empty">Cargando…</p>' : list.length ? list.map(orderCard).join('') : '<p class="empty">No hay pedidos aquí todavía. 🧇</p>'}`;
 }
@@ -198,7 +199,7 @@ function openOrder(code) {
   S.draft.items = S.draft.items || [];
   drawSheet(); $('#sheet').hidden = false;
 }
-function closeSheet() { $('#sheet').hidden = true; S.draft = null; render(); }
+function closeSheet() { $('#sheet').hidden = true; S.draft = null; S.sale = null; render(); }
 function calc(d) {
   const sub = d.items.reduce((a, i) => a + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
   return { sub, total: sub + (Number(d.extraCharge) || 0) };
@@ -317,6 +318,114 @@ function readPrices() {
   return out;
 }
 
+/* ---------- Venta rápida ---------- */
+function quickCatalog() {
+  const p = currentPrices();
+  return [['Crepa dulce', p.crepa_base], ['Crepa Classic', p.crepa_base], ['Crepa salada', p.salada_base], ['Waffle', p.waffle_base],
+    ['Fresas chica', p.fresas_chica], ['Fresas grande', p.fresas_grande], ['Fresas jumbo', p.fresas_jumbo],
+    ['Yuki chica', p.yuki_chica], ['Yuki mediana', p.yuki_mediana], ['Yuki grande', p.yuki_grande], ['Topping extra', p.extra_topping]];
+}
+function placeOptions() {
+  const d = todayDay();
+  return [['local', 'Nuestro local'], ...PUESTOS.filter((s) => s.day === d).map((s) => [s.id, `${s.market} · ${s.name}`])];
+}
+function openQuick() {
+  S.draft = null;
+  S.sale = { items: [], place: 'local', pay: 'cash', name: '' };
+  drawQuick(); $('#sheet').hidden = false;
+}
+function saleTotal() { return S.sale.items.reduce((a, i) => a + i.price * i.qty, 0); }
+function drawQuick() {
+  const q = S.sale;
+  $('.sheet-card').innerHTML = `
+    <div class="sheet-head"><h2>Venta rápida</h2><button class="x" data-close aria-label="Cerrar">✕</button></div>
+    <div class="qgrid">${quickCatalog().map(([n, pr], i) => `<button class="qbtn" data-q="${i}"><b>${esc(n)}</b><span>${money(pr)}</span></button>`).join('')}</div>
+    <div class="card"><h2>Ticket</h2>
+      ${q.items.map((it, n) => `<div class="item"><div><b>${esc(it.name)}</b> <span class="muted">${money(it.price)}</span></div>
+        <div class="qty"><button data-qq="-1" data-i="${n}" aria-label="Menos">−</button><b>${it.qty}</b><button data-qq="1" data-i="${n}" aria-label="Más">+</button></div></div>`).join('') || '<p class="muted">Toca un producto para agregarlo.</p>'}
+      <div class="add-row"><input id="q-name" placeholder="Otro producto" maxlength="80" /><div class="money"><input id="q-price" type="number" inputmode="decimal" min="0" placeholder="0" /></div><button class="btn small" data-act="q-add">Agregar</button></div>
+      <div class="row"><b>Total</b><b>${money(saleTotal())}</b></div></div>
+    <div class="grid2">
+      <label class="field">Dónde<select id="q-place">${placeOptions().map(([id, l]) => `<option value="${esc(id)}" ${q.place === id ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+      <label class="field">Pago<select id="q-pay">${['cash', 'card', 'transfer'].map((p) => `<option value="${p}" ${q.pay === p ? 'selected' : ''}>${PAY_LABEL[p]}</option>`).join('')}</select></label>
+    </div>
+    <label class="field">Nombre (opcional)<input id="q-cust" value="${esc(q.name)}" maxlength="60" /></label>
+    <button class="btn primary" data-act="q-save" ${q.items.length ? '' : 'disabled'}>Cobrar ${money(saleTotal())}</button>`;
+}
+function readQuick() {
+  const q = S.sale;
+  if ($('#q-place')) { q.place = $('#q-place').value; q.pay = $('#q-pay').value; q.name = $('#q-cust').value; }
+}
+async function saveQuick() {
+  readQuick();
+  const q = S.sale; if (!q.items.length) return;
+  const a = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let code = 'L';
+  for (let i = 0; i < 5; i++) code += a[Math.floor(Math.random() * a.length)];
+  const pl = placeOptions().find((x) => x[0] === q.place);
+  const total = saleTotal();
+  const o = { code, createdAt: Date.now(), date: todayStr(), name: q.name.trim(), mode: 'pickup', placeId: q.place, place: pl ? pl[1] : '', address: '', pay: q.pay,
+    items: q.items.map((i) => ({ name: i.name, qty: i.qty, price: i.price, lines: [] })), subtotal: total, total, notes: '', status: 'entregado', source: 'local', paid: true, updatedAt: Date.now() };
+  try { await setDoc(doc(db, 'orders', code), o); toast('Venta registrada ✅ ' + money(total)); closeSheet(); }
+  catch (e) { toast(errText(e)); }
+}
+
+/* ---------- Estadísticas ---------- */
+const catOf = (n) => { n = String(n).toLowerCase(); return /salad/.test(n) ? 'Crepa salada' : /crepa/.test(n) ? 'Crepa dulce' : /waffle/.test(n) ? 'Waffle' : /fresa/.test(n) ? 'Fresas con crema' : /yuki/.test(n) ? 'Yuki' : /latte/.test(n) ? 'Ice latte' : 'Otros'; };
+const dayOfDate = (ds) => new Date(ds + 'T12:00:00Z').getUTCDay();
+function addDays(ds, n) { const d = new Date(ds + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function top(map, n = 6) { return Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, n); }
+function bars(rows, fmt = (v) => v) {
+  const mx = Math.max(1, ...rows.map((r) => r[1]));
+  return rows.length ? rows.map(([l, v]) => `<div class="bar"><span class="bl">${esc(l)}</span><span class="bt"><i style="width:${Math.max(3, Math.round(v / mx * 100))}%"></i></span><b>${esc(fmt(v))}</b></div>`).join('') : '<p class="muted">Sin datos todavía.</p>';
+}
+function viewStats() {
+  const t = todayStr();
+  const range = S.range || '7';
+  const from = range === 'today' ? t : range === '30' ? addDays(t, -29) : range === 'all' ? '0000-00-00' : addDays(t, -6);
+  const valid = S.orders.filter((o) => o.status !== 'cancelado');
+  const list = valid.filter((o) => o.date >= from && o.date <= t);
+  const cancelled = S.orders.filter((o) => o.status === 'cancelado' && o.date >= from).length;
+  const sales = list.reduce((a, o) => a + (Number(o.total) || 0), 0);
+  const cats = {}, prods = {}, combos = {}, places = {}, pays = {}, perDay = {}, hours = {};
+  list.forEach((o) => {
+    (o.items || []).forEach((i) => {
+      const q = Number(i.qty) || 0;
+      cats[catOf(i.name)] = (cats[catOf(i.name)] || 0) + q;
+      prods[i.name] = (prods[i.name] || 0) + q;
+      if ((i.lines || []).length) { const k = i.name + ': ' + i.lines.join(' + '); combos[k] = (combos[k] || 0) + q; }
+    });
+    const pl = o.mode === 'delivery' ? 'Domicilio' : (o.place || 'Sin lugar');
+    places[pl] = (places[pl] || 0) + (Number(o.total) || 0);
+    pays[PAY_LABEL[o.pay] || 'Sin definir'] = (pays[PAY_LABEL[o.pay] || 'Sin definir'] || 0) + (Number(o.total) || 0);
+    perDay[o.date] = (perDay[o.date] || 0) + (Number(o.total) || 0);
+    try { const h = new Intl.DateTimeFormat('es-MX', { timeZone: TZ, hour: 'numeric', hour12: false }).format(new Date(o.createdAt)); hours[h + ':00'] = (hours[h + ':00'] || 0) + 1; } catch (_) { /* ignore */ }
+  });
+  const crepas = (cats['Crepa dulce'] || 0) + (cats['Crepa salada'] || 0);
+  const days = Object.keys(perDay).length || 1;
+  // pronóstico: promedio de los mismos días de la semana en las últimas 4 semanas
+  const fc = [0, 1, 2].map((k) => {
+    const d = addDays(t, k); const vals = [];
+    for (let w = 1; w <= 4; w++) { const pd = addDays(d, -7 * w); const v = valid.filter((o) => o.date === pd).reduce((a, o) => a + (Number(o.total) || 0), 0); vals.push(v); }
+    const nz = vals.filter((v) => v > 0);
+    return [k === 0 ? 'Hoy' : k === 1 ? 'Mañana' : DAY_NAMES[dayOfDate(d)], nz.length ? Math.round(nz.reduce((a, v) => a + v, 0) / nz.length) : 0, nz.length];
+  });
+  const chip = (id, l) => `<button class="chip ${range === id ? 'on' : ''}" data-range="${id}">${l}</button>`;
+  const dayRows = Object.entries(perDay).sort().slice(-14).map(([d, v]) => [d.slice(5), v]);
+  return `<div class="chips">${chip('today', 'Hoy')}${chip('7', '7 días')}${chip('30', '30 días')}${chip('all', 'Todo')}</div>
+    <div class="stats"><div class="stat"><b>${money(sales)}</b><small>Ventas</small></div><div class="stat"><b>${list.length}</b><small>Pedidos</small></div>
+      <div class="stat"><b>${crepas}</b><small>Crepas vendidas</small></div><div class="stat"><b>${money(list.length ? sales / list.length : 0)}</b><small>Ticket promedio</small></div></div>
+    ${cancelled ? `<p class="muted">Cancelados en el periodo: ${cancelled} (no cuentan en ventas)</p>` : ''}
+    <div class="card"><h2>🔮 Pronóstico de ventas</h2>${fc.map(([l, v, n]) => `<div class="row"><span>${esc(l)}</span><b>${n ? '≈ ' + money(v) : 'Sin historial'}</b></div>`).join('')}
+      <p class="muted">Promedio de ese mismo día de la semana en las últimas 4 semanas.${range !== 'all' ? '' : ''} Promedio diario del periodo: ${money(sales / days)}.</p></div>
+    <div class="card"><h2>Productos por tipo</h2>${bars(top(cats, 8), (v) => v + ' pz')}</div>
+    <div class="card"><h2>Más vendidos</h2>${bars(top(prods, 6), (v) => v + ' pz')}</div>
+    <div class="card"><h2>🏆 Combinaciones más pedidas</h2>${bars(top(combos, 5), (v) => v + '×')}</div>
+    <div class="card"><h2>Ventas por puesto / lugar</h2>${bars(top(places, 8), money)}</div>
+    <div class="card"><h2>Método de pago</h2>${bars(top(pays, 4), money)}</div>
+    <div class="card"><h2>Ventas por día</h2>${bars(dayRows, money)}</div>
+    <div class="card"><h2>Horas con más pedidos</h2>${bars(top(hours, 5), (v) => v + ' ped.')}</div>`;
+}
+
 /* ---------- Más ---------- */
 function viewMore() {
   const n = S.noticeDraft || S.config.notice || { active: false, text: '' };
@@ -326,7 +435,6 @@ function viewMore() {
       <label class="check"><input id="n-active" type="checkbox" ${n.active ? 'checked' : ''} /> Mostrar aviso</label>
       <button class="btn primary" data-act="save-notice">Guardar aviso</button></div>
     <div class="card"><h2>🔔 Alertas</h2><label class="check"><input id="snd" type="checkbox" ${S.sound ? 'checked' : ''} /> Sonido al llegar un pedido nuevo</label></div>
-    <div class="card"><h2>📊 Estadísticas y venta rápida</h2><p class="muted">Próximamente (Etapa 2): crepas vendidas, ventas, combinaciones más pedidas, ventas por puesto y método de pago.</p></div>
     <div class="card"><h2>Cuenta</h2><p class="muted">${esc(S.user && S.user.email)}</p>
       <a class="btn" style="text-align:center;text-decoration:none" href="${SITE_URL}" target="_blank" rel="noopener">Ver la página</a>
       <button class="btn danger" data-act="logout">Cerrar sesión</button></div>`;
@@ -336,8 +444,23 @@ function viewMore() {
 document.addEventListener('click', async (e) => {
   const t = e.target;
   if (t.closest('[data-close]')) return closeSheet();
+  const rg = t.closest('[data-range]'); if (rg) { S.range = rg.dataset.range; return render(); }
   const fl = t.closest('[data-filter]'); if (fl) { S.filter = fl.dataset.filter; return render(); }
   const oc = t.closest('[data-order]'); if (oc) return openOrder(oc.dataset.order);
+
+  /* venta rápida */
+  if (S.sale && !$('#sheet').hidden) {
+    const q = S.sale, cat = quickCatalog();
+    const b = t.closest('[data-q]');
+    if (b) { readQuick(); const [n, pr] = cat[+b.dataset.q]; const ex = q.items.find((i) => i.name === n && i.price === pr); if (ex) ex.qty++; else q.items.push({ name: n, price: pr, qty: 1 }); return drawQuick(); }
+    const qq = t.closest('[data-qq]');
+    if (qq) { readQuick(); const it = q.items[+qq.dataset.i]; it.qty += +qq.dataset.qq; if (it.qty <= 0) q.items.splice(+qq.dataset.i, 1); return drawQuick(); }
+    const ac = t.closest('[data-act]')?.dataset.act;
+    if (ac === 'q-add') { readQuick(); const n = $('#q-name').value.trim(), p = Number($('#q-price').value) || 0; if (!n) return toast('Escribe el nombre'); q.items.push({ name: n, price: p, qty: 1 }); return drawQuick(); }
+    if (ac === 'q-save') return saveQuick();
+    return;
+  }
+  if (t.closest('[data-act="quick-open"]')) return openQuick();
 
   /* hoja */
   if (S.draft && !$('#sheet').hidden) {

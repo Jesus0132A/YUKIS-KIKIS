@@ -30,7 +30,7 @@ service cloud.firestore {
 
     // Pedidos: la página puede crear (con el id = código del pedido); solo tú lees y modificas.
     match /orders/{code} {
-      allow create: if validOrder() && code == request.resource.data.code;
+      allow create: if isAdmin() || (validOrder() && code == request.resource.data.code);
       allow read, update, delete: if isAdmin();
     }
 

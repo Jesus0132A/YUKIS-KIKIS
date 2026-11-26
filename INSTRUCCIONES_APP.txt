@@ -37,3 +37,10 @@ QUE HACE
   Más:     aviso en barra amarilla de la página, sonido, ver página, cerrar sesión.
 
 NOTA: los pedidos de la página siguen yendo a WhatsApp; ahora además se guardan en el panel con un código (#YKXXXX).
+
+
+ETAPA 2 (nueva)
+  - IMPORTANTE: vuelve a pegar firestore.rules en Firebase > Firestore > Reglas > Publicar (ahora permite que TÚ registres ventas rápidas).
+  - Sube/reemplaza: panel.html, admin.js, admin.css (y manifest/sw si quieres).
+  - Pedidos > "Venta rápida": toca productos, elige lugar y pago, "Cobrar". Queda como entregado y pagado.
+  - Stats: ventas, pedidos, crepas vendidas, ticket promedio, pronóstico, productos, combinaciones, por puesto, método de pago, por día y horas pico.

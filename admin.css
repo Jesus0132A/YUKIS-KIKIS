@@ -35,7 +35,7 @@ textarea { resize: vertical; min-height: 70px; }
 .conn { color: #7CFFB2; font-size: .8rem; }
 .conn.off { color: #ff9aa9; }
 .view { padding: 14px 14px calc(92px + var(--safe-b)); max-width: 720px; margin: 0 auto; display: grid; gap: 12px; }
-.tabs { position: fixed; inset: auto 0 0 0; z-index: 6; display: grid; grid-template-columns: repeat(4, 1fr); background: #fff; border-top: 1px solid var(--line); padding-bottom: var(--safe-b); }
+.tabs { position: fixed; inset: auto 0 0 0; z-index: 6; display: grid; grid-template-columns: repeat(5, 1fr); background: #fff; border-top: 1px solid var(--line); padding-bottom: var(--safe-b); }
 .tabs button { position: relative; border: 0; background: none; padding: 8px 2px 9px; font-size: .72rem; font-weight: 600; color: var(--muted); display: grid; gap: 1px; justify-items: center; cursor: pointer; }
 .tabs button span { font-size: 1.35rem; line-height: 1.1; }
 .tabs button.on { color: var(--blue); }
@@ -121,3 +121,13 @@ textarea { resize: vertical; min-height: 70px; }
 .switch3 .open.on { background: var(--green); color: #fff; border-color: var(--green); }
 .switch3 .closed.on { background: var(--red); color: #fff; border-color: var(--red); }
 .switch3 .auto.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+.qgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.qbtn { border: 2px solid var(--ink); background: #fff; border-radius: 14px; padding: 10px 4px; display: grid; gap: 2px; cursor: pointer; font-size: .78rem; }
+.qbtn span { color: var(--blue); font-weight: 800; }
+.qbtn:active { background: var(--yellow); }
+.bar { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: .82rem; }
+.bl { overflow-wrap: anywhere; font-weight: 600; }
+.bt { background: var(--cream-2); border-radius: 99px; height: 10px; overflow: hidden; }
+.bt i { display: block; height: 100%; background: var(--blue); border-radius: 99px; }
+.tabs button { font-size: .66rem; }
