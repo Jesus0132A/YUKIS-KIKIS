@@ -29,7 +29,9 @@
 
   const byId = (arr, id) => arr.find((x) => x.id === id);
   const labels = (arr, ids) => ids.map((id) => (byId(arr, id) || { label: id }).label);
-  const ingList = (spec) => (spec.type === 'crepa' && spec.style === 'salada' ? ING_SALTY : ING_SWEET);
+  const FRESAS_ING_IDS = ['nutella', 'hersheys', 'lechera', 'cajeta', 'chispas', 'nuez', 'bombones', 'almendras', 'oreo'];   // lo único que llevan las fresas con crema
+  const ingList = (spec) => (spec.type === 'crepa' && spec.style === 'salada' ? ING_SALTY
+    : spec.type === 'fresas' ? FRESAS_ING_IDS.map((id) => ING_SWEET.find((i) => i.id === id)).filter(Boolean) : ING_SWEET);
   const money = (n) => '$' + (Math.round(n * 100) / 100);
 
   function normalizeSpec(raw) {
