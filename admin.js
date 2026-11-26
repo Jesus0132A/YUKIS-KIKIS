@@ -2,7 +2,7 @@
    Firebase: Auth (correo/contraseña) + Firestore. La página pública lee `config/site` y escribe `orders/*`. */
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { initializeFirestore, doc, collection, query, orderBy, limit, onSnapshot, setDoc, updateDoc } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { initializeFirestore, doc, collection, query, orderBy, limit, onSnapshot, setDoc, updateDoc, runTransaction } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyBGKEdHsQ3fJJf_cyt5Nb1aOlniVm_VNGk',
@@ -208,7 +208,8 @@ function orderCard(o) {
   </button>`;
 }
 
-/* Número de pedido: consecutivo por día (reinicia cada día). Lo asigna el panel al ver el pedido. */
+/* Número de pedido: contador por día (counters/AAAA-MM-DD) que comparten la página y el panel. */
+const maxNum = (date) => S.orders.filter((o) => o.date === date).reduce((a, o) => Math.max(a, o.num || 0), 0);
 let numBusy = false, numAgain = false;
 async function assignNumbers() {
   if (numBusy) { numAgain = true; return; }
@@ -216,20 +217,25 @@ async function assignNumbers() {
   try {
     do {
       numAgain = false;
+      // 1) el contador del día nunca debe ir por debajo de los números ya usados
+      const dates = [...new Set(S.orders.filter((o) => o.num).map((o) => o.date))].sort().slice(-2);
+      for (const date of dates) {
+        const mx = maxNum(date); if (S.synced && S.synced[date] === mx) continue;
+        try { await runTransaction(db, async (tx) => { const ref = doc(db, 'counters', date); const sn = await tx.get(ref); if ((sn.exists() ? sn.data().n : 0) < mx) tx.set(ref, { n: mx }); }); (S.synced = S.synced || {})[date] = mx; } catch (_) { /* se reintenta luego */ }
+      }
+      // 2) pedidos que aún no tienen número
       const pending = S.orders.filter((o) => !o.num).sort((a, b) => a.createdAt - b.createdAt);
-      const maxBy = {};
-      S.orders.forEach((o) => { if (o.num) maxBy[o.date] = Math.max(maxBy[o.date] || 0, o.num); });
       for (const o of pending) {
-        maxBy[o.date] = (maxBy[o.date] || 0) + 1;
-        try { await updateDoc(doc(db, 'orders', o.code), { num: maxBy[o.date] }); o.num = maxBy[o.date]; } catch (_) { return; }
+        try {
+          o.num = await runTransaction(db, async (tx) => {
+            const ref = doc(db, 'counters', o.date); const sn = await tx.get(ref);
+            const n = Math.max(sn.exists() ? sn.data().n : 0, maxNum(o.date)) + 1;
+            tx.set(ref, { n }); tx.update(doc(db, 'orders', o.code), { num: n }); return n;
+          });
+        } catch (_) { return; }
       }
     } while (numAgain);
   } finally { numBusy = false; }
-}
-async function nextNumber(date) {
-  await assignNumbers();
-  while (numBusy) await new Promise((r) => setTimeout(r, 50));
-  return S.orders.filter((o) => o.date === date).reduce((a, o) => Math.max(a, o.num || 0), 0) + 1;
 }
 
 /* Hoja de detalle (pedido existente o nuevo) */
@@ -338,9 +344,13 @@ async function createOrder() {
   for (let i = 0; i < 5; i++) code += a[Math.floor(Math.random() * a.length)];
   const date = todayStr();
   try {
-    const num = await nextNumber(date);
+    await assignNumbers();
     const p = orderPatch();
-    await setDoc(doc(db, 'orders', code), { code, num, createdAt: Date.now(), date, notes: '', source: 'local', status: 'nuevo', ...p });
+    const num = await runTransaction(db, async (tx) => {
+      const ref = doc(db, 'counters', date); const sn = await tx.get(ref);
+      const n = Math.max(sn.exists() ? sn.data().n : 0, maxNum(date)) + 1;
+      tx.set(ref, { n }); tx.set(doc(db, 'orders', code), { code, num: n, createdAt: Date.now(), date, notes: '', source: 'local', status: 'nuevo', ...p }); return n;
+    });
     toast(`Pedido ${num} creado ✅`); closeSheet();
   } catch (e) { toast(errText(e)); }
 }

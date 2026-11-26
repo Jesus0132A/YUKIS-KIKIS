@@ -53,3 +53,10 @@ ETAPA 3 (esta versión)
   - "Nuevo pedido" en el panel: mismas opciones que la página (tipo, tamaño, toppings, sabores).
   - Pestañas: Activos, Entregados, Cancelados (se pueden reactivar), Todos.
   - Más > Tamaño de letra (A, A+, A++).
+
+
+VERSIÓN 4
+  - Vuelve a pegar firestore.rules (ahora incluye el contador de pedidos) y Publicar.
+  - El número del pedido (1, 2, 3… del día) es el mismo para el cliente y para el panel; se reinicia cada día.
+  - Sube TODOS los archivos del zip, sobre todo app.js e index.html (deben ser de la misma versión).
+    Si el video, el mapa o los puestos no cargan, casi siempre es porque app.js o index.html quedaron de una versión anterior.

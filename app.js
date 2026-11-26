@@ -828,8 +828,9 @@
     btn.textContent = 'Enviando…';
     if (!pendingCode) pendingCode = genOrderCode();
     const code = pendingCode;
-    let ok = false;
-    try { ok = await saveOrderRemote(code); } catch (_) { ok = false; }
+    let res = { ok: false };
+    try { res = await saveOrderRemote(code); } catch (_) { res = { ok: false }; }
+    const ok = res.ok;
     sending = false;
     btn.innerHTML = label;
     btn.disabled = cart.length === 0;
@@ -845,7 +846,8 @@
     saveCart();
     renderCart();
     resetBuilder();
-    $('#order-code').textContent = `Tu número de pedido: #${code}`;
+    const oc = $('#order-code');
+    if (oc) oc.textContent = res.num ? `Tu pedido es el número ${res.num} de hoy` : `Tu código de pedido: #${code}`;
     clearTimeout(orderTimer);
     showModal(orderModal, '#order-more');
   }
@@ -1061,14 +1063,15 @@
   const ADDR_KEY = 'yukiskikis_addr_v1';
   const coName = $('#co-name');
   const PHONE_KEY = 'yukiskikis_phone_v1';
-  const coPhone = $('#co-phone');
-  const AF = { calle: $('#co-calle'), num: $('#co-num'), cp: $('#co-cp'), col: $('#co-col'), ref: $('#co-ref') };
+  const stub = () => ({ value: '', hidden: false, addEventListener() {} });   // si falta un campo en index.html, la página no se rompe
+  const coPhone = $('#co-phone') || stub();
+  const AF = { calle: $('#co-calle') || stub(), num: $('#co-num') || stub(), cp: $('#co-cp') || stub(), col: $('#co-col') || stub(), ref: $('#co-ref') || stub() };
   const addrParts = () => ({ calle: AF.calle.value.trim(), numero: AF.num.value.trim(), cp: AF.cp.value.trim(), colonia: AF.col.value.trim(), ref: AF.ref.value.trim() });
   const addrString = () => {
     const a = addrParts();
     return [a.calle && `${a.calle}${a.numero ? ' #' + a.numero : ''}`, a.colonia && `Col. ${a.colonia}`, a.cp && `C.P. ${a.cp}`, a.ref && `Ref: ${a.ref}`].filter(Boolean).join(', ');
   };
-  const paintAddrSum = () => { const el = $('#co-addr-sum'); const t = addrString(); el.hidden = !t; el.textContent = t ? `📍 ${t}` : ''; };
+  const paintAddrSum = () => { const el = $('#co-addr-sum'); if (!el) return; const t = addrString(); el.hidden = !t; el.textContent = t ? `📍 ${t}` : ''; };
   const PAYS = [{ id: 'cash', label: 'Efectivo', icon: '💵' }, { id: 'card', label: 'Tarjeta', icon: '💳' }, { id: 'transfer', label: 'Transferencia', icon: '🏦' }];
   coName.value = store.get(NAME_KEY) || '';
   coPhone.value = store.get(PHONE_KEY) || '';
@@ -1585,12 +1588,32 @@
       notes: cartNotes.value.trim().slice(0, 500),
       status: 'nuevo', source: 'web'
     };
+    /* El número del pedido (1, 2, 3… del día) se toma de un contador en una transacción: el cliente y el panel ven el mismo. */
+    const DOC = `projects/${FB.project}/databases/(default)/documents`;
+    const H = { 'Content-Type': 'application/json' };
     const ctrl = 'AbortController' in window ? new AbortController() : null;
-    const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, 20000);
-    return fetch(`${FS_BASE}/orders?documentId=${encodeURIComponent(code)}&key=${FB.key}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl ? ctrl.signal : undefined,
-      body: JSON.stringify({ fields: fsEncode(o).mapValue.fields })
-    }).then((r) => { clearTimeout(timer); return r.ok || r.status === 409; }).catch(() => { clearTimeout(timer); return false; });
+    const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, 25000);
+    const call = (url, opt) => fetch(url, Object.assign({ signal: ctrl ? ctrl.signal : undefined }, opt));
+    return (async () => {
+      try {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const b = await call(`${FS_BASE}:beginTransaction?key=${FB.key}`, { method: 'POST', headers: H, body: JSON.stringify({ options: { readWrite: {} } }) });
+          if (!b.ok) return { ok: false };
+          const { transaction } = await b.json();
+          const g = await call(`${FS_BASE}/counters/${o.date}?transaction=${encodeURIComponent(transaction)}&key=${FB.key}`);
+          let n = 0, exists = false;
+          if (g.ok) { const j = await g.json(); n = Number(fsDecode(j.fields && j.fields.n)) || 0; exists = true; } else if (g.status !== 404) return { ok: false };
+          o.num = n + 1;
+          const c = await call(`${FS_BASE}:commit?key=${FB.key}`, { method: 'POST', headers: H, body: JSON.stringify({ transaction, writes: [
+            { update: { name: `${DOC}/counters/${o.date}`, fields: { n: { integerValue: String(o.num) } } }, currentDocument: { exists } },
+            { update: { name: `${DOC}/orders/${code}`, fields: fsEncode(o).mapValue.fields }, currentDocument: { exists: false } }
+          ] }) });
+          if (c.ok) return { ok: true, num: o.num };
+          if (c.status !== 409) return { ok: false };      // 409 = otro pedido entró al mismo tiempo: se reintenta
+        }
+        return { ok: false };
+      } catch (_) { return { ok: false }; } finally { clearTimeout(timer); }
+    })();
   }
 
   loadRemote();
