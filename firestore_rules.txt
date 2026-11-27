@@ -35,11 +35,17 @@ service cloud.firestore {
       allow read, update, delete: if isAdmin();
     }
 
-    // Contador de pedidos por día (1, 2, 3…): la página lo sube de 1 en 1.
+    // Resumen por día para las estadísticas (solo tú).
+    match /stats/{day} {
+      allow read, write: if isAdmin();
+    }
+
+    // Lista de recordatorio (solo tú).
     match /private/{id} {
       allow read, write: if isAdmin();
     }
 
+    // Contador de pedidos por día (1, 2, 3…): la página lo sube de 1 en 1.
     match /counters/{day} {
       allow read: if true;
       allow create: if day.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == 1;

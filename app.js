@@ -1608,7 +1608,8 @@
         /* 1) reservar número */
         if (!(pendingNum && pendingNum.date === o.date)) {
           let num = 0;
-          for (let attempt = 0; attempt < 6 && !num; attempt++) {
+          for (let attempt = 0; attempt < 8 && !num; attempt++) {
+            if (attempt) await new Promise((res) => setTimeout(res, 100 + Math.random() * 300 * attempt));   // espera aleatoria si varios piden a la vez
             const g = await call(`${FS_BASE}/counters/${o.date}?key=${FB.key}`, { cache: 'no-store' });
             if (g.status === 404) {
               const c = await call(`${FS_BASE}/counters?documentId=${o.date}&key=${FB.key}`, { method: 'POST', headers: H, body: JSON.stringify({ fields: { n: { integerValue: '1' } } }) });

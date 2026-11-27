@@ -2,7 +2,7 @@
    Firebase: Auth (correo/contraseña) + Firestore. La página pública lee `config/site` y escribe `orders/*`. */
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { initializeFirestore, doc, collection, query, orderBy, limit, onSnapshot, setDoc, updateDoc, runTransaction } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, query, where, orderBy, limit, onSnapshot, getDocs, setDoc, updateDoc, runTransaction } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyBGKEdHsQ3fJJf_cyt5Nb1aOlniVm_VNGk',
@@ -16,7 +16,10 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });   // funciona mejor con datos móviles (4G)
+/* Caché en el equipo: al reabrir el panel solo se leen los pedidos que cambiaron (ahorra lecturas). Long-polling automático para datos móviles (4G). */
+let db;
+try { db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }), experimentalAutoDetectLongPolling: true }); }
+catch (_) { try { db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true }); } catch (__) { db = getFirestore(app); } }
 
 const TZ = 'America/Monterrey';
 const SITE_URL = location.pathname.includes('/admin/') ? '../index.html' : './index.html';
@@ -64,7 +67,7 @@ function fmtDate(ms) {
 /* ---------- Estado ---------- */
 const S = {
   user: null, tab: 'orders', filter: 'active', orders: [], ordersReady: false, config: {}, configReady: false,
-  unsubs: [], at: null, view: store.get('yk_view') || 'all', chk: { checked: {}, custom: {} }, chkOpen: new Set(), sound: store.get('yk_sound') !== '0', draft: null, ed: null, priceDraft: null, noticeDraft: null, online: true
+  unsubs: [], days: Math.min(7, Math.max(1, +store.get('yk_days') || 2)), winFrom: '', sumsDocs: {}, sumsFrom: '', sumsAt: 0, sumWritten: {}, at: null, view: store.get('yk_view') || 'all', chk: { checked: {}, custom: {} }, chkOpen: new Set(), sound: store.get('yk_sound') !== '0', draft: null, ed: null, priceDraft: null, noticeDraft: null, online: true
 };
 let toastTimer;
 function toast(msg) {
@@ -126,11 +129,20 @@ function subscribe() {
     const first = !S.configReady; S.config = (snap.exists() ? snap.data() : {}) || {}; S.configReady = true; S.online = true; setConn();
     if (first || S.tab === 'stalls') render();
   }, onErr));
-  S.unsubs.push(onSnapshot(query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(1500)), (snap) => {
+  subscribeOrders();
+}
+/* Solo se cargan los pedidos de los últimos N días (hoy, ayer…). Lo anterior vive en las estadísticas por día y en el Excel. */
+function subscribeOrders() {
+  if (S.ordUnsub) { try { S.ordUnsub(); } catch (_) { /* ignore */ } S.unsubs = S.unsubs.filter((u) => u !== S.ordUnsub); S.ordUnsub = null; S.resub = true; }
+  S.winFrom = addDays(todayStr(), -(S.days - 1));
+  const onErr = (e) => { S.online = false; setConn(); toast(errText(e)); };
+  const un = onSnapshot(query(collection(db, 'orders'), where('date', '>=', S.winFrom), orderBy('date', 'desc'), limit(2500)), (snap) => {
     const prev = new Set(S.orders.map((o) => o.code));
     const list = [];
     snap.forEach((d) => list.push({ ...d.data(), code: d.id }));
-    if (S.ordersReady) {
+    list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    const quiet = S.resub; S.resub = false;
+    if (S.ordersReady && !quiet) {
       const fresh = list.filter((o) => !prev.has(o.code) && o.status === 'nuevo' && o.source !== 'local');
       if (fresh.length) {
         if (S.sound) beep();
@@ -141,9 +153,67 @@ function subscribe() {
     S.orders = list; S.ordersReady = true; S.online = true; setConn();
     updateBadge();
     assignNumbers();
+    scheduleSums();
     if (S.tab === 'orders' && $('#sheet').hidden) render();   // no pisa la hoja abierta ni lo que escribes en otras pestañas
-  }, onErr));
+  }, onErr);
+  S.ordUnsub = un; S.unsubs.push(un);
 }
+function ensureWindow() { if (S.user && S.winFrom && S.winFrom !== addDays(todayStr(), -(S.days - 1))) { subscribeOrders(); } }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) ensureWindow(); });
+setInterval(ensureWindow, 300000);
+
+/* ---------- Resumen por día (stats/AAAA-MM-DD): hace posible ver meses y años sin bajar todos los pedidos ---------- */
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+function summarize(orders) {
+  const spots = {};
+  for (const o of orders) {
+    const id = orderSpot(o);
+    const s = spots[id] = spots[id] || { n: 0, sales: 0, canc: 0, pay: {}, cats: {}, prods: {}, combos: {}, hours: {} };
+    if (o.status === 'cancelado') { s.canc++; continue; }
+    const tot = Number(o.total) || 0;
+    s.n++; s.sales = r2(s.sales + tot);
+    const pk = o.pay || 'none'; s.pay[pk] = r2((s.pay[pk] || 0) + tot);
+    (o.items || []).forEach((i) => {
+      const q = Number(i.qty) || 0, nm = String(i.name || '').slice(0, 60), c = catOf(nm);
+      s.cats[c] = (s.cats[c] || 0) + q; s.prods[nm] = (s.prods[nm] || 0) + q;
+      if ((i.lines || []).length) { const k = (nm + ': ' + i.lines.join(' + ')).slice(0, 110); s.combos[k] = (s.combos[k] || 0) + q; }
+    });
+    try { const h = new Intl.DateTimeFormat('es-MX', { timeZone: TZ, hour: 'numeric', hour12: false }).format(new Date(o.createdAt)); const hk = String(parseInt(h, 10) % 24); s.hours[hk] = (s.hours[hk] || 0) + 1; } catch (_) { /* ignore */ }
+  }
+  Object.values(spots).forEach((s) => { s.combos = Object.fromEntries(Object.entries(s.combos).sort((a, b) => b[1] - a[1]).slice(0, 30)); });
+  return spots;
+}
+function liveSums() {
+  const by = {};
+  S.orders.forEach((o) => { if (o.date) (by[o.date] = by[o.date] || []).push(o); });
+  const out = {}; Object.keys(by).forEach((d) => { out[d] = summarize(by[d]); });
+  return out;
+}
+const allSums = () => ({ ...S.sumsDocs, ...liveSums() });
+let sumTimer;
+function scheduleSums() { clearTimeout(sumTimer); sumTimer = setTimeout(writeSums, 15000); }
+async function writeSums() {
+  if (!S.user || !S.ordersReady) return;
+  const live = liveSums();
+  for (const [date, spots] of Object.entries(live)) {
+    const js = JSON.stringify(spots); if (S.sumWritten[date] === js) continue;
+    try { await setDoc(doc(db, 'stats', date), { date, spots, updatedAt: Date.now() }); S.sumWritten[date] = js; }
+    catch (ex) { if (!S.sumWarned) { S.sumWarned = true; toast('Para guardar el historial, publica de nuevo las reglas de Firestore (incluyen stats/).'); } return; }
+  }
+}
+async function ensureSums() {
+  const t = todayStr(), r = S.range || '7';
+  const from = r === 'all' ? '0000-00-00' : addDays(t, r === 'today' ? -28 : -Math.max(28, ({ 7: 6, 30: 29, 180: 179, 365: 364 })[r] || 6));
+  if (S.sumsFrom && S.sumsFrom <= from && Date.now() - S.sumsAt < 120000) return;
+  S.sumsLoading = true;
+  try {
+    const snap = await getDocs(query(collection(db, 'stats'), where('date', '>=', from), orderBy('date')));
+    const docs = {}; snap.forEach((d) => { docs[d.id] = (d.data() || {}).spots || {}; });
+    S.sumsDocs = docs; S.sumsFrom = from; S.sumsAt = Date.now(); S.sumsErr = false;
+  } catch (_) { S.sumsErr = true; }
+  S.sumsLoading = false;
+}
+function statsRefresh() { render(); ensureSums().then(() => { if (S.tab === 'stats') render(); }); }
 function subscribeChecklist() {
   try {
     S.unsubs.push(onSnapshot(doc(db, 'private', 'checklist'), (snap) => {
@@ -168,7 +238,9 @@ $('#tabs').addEventListener('click', (e) => {
   S.tab = b.dataset.tab;
   [...$('#tabs').children].forEach((x) => x.classList.toggle('on', x === b));
   S.priceDraft = null; S.noticeDraft = null;
-  render(); window.scrollTo(0, 0);
+  ensureWindow();
+  if (S.tab === 'stats') statsRefresh(); else render();
+  window.scrollTo(0, 0);
 });
 
 function render() {
@@ -242,6 +314,7 @@ function viewOrders() {
     ${viewChips()}
     <div class="stats"><div class="stat"><b>${today.length}</b><small>Pedidos hoy · ${esc(S.view === 'all' ? 'todos' : viewLabel())}</small></div><div class="stat"><b>${money(sales)}</b><small>Ventas hoy</small></div></div>
     <div class="chips">${FILTERS.map(chip).join('')}</div>
+    <p class="muted" style="margin:4px 0">Mostrando ${S.days === 1 ? 'los pedidos de hoy' : 'hoy y los últimos ' + (S.days - 1) + ' día(s)'}. Lo anterior está en Stats y Excel (Más).</p>
     ${!S.ordersReady ? '<p class="empty">Cargando…</p>' : rows || '<p class="empty">No hay pedidos aquí todavía. 🧇</p>'}`;
 }
 function orderCard(o) {
@@ -525,56 +598,117 @@ function bars(rows, fmt = (v) => v) {
   const mx = Math.max(1, ...rows.map((r) => r[1]));
   return rows.length ? rows.map(([l, v]) => `<div class="bar"><span class="bl">${esc(l)}</span><span class="bt"><i style="width:${Math.max(3, Math.round(v / mx * 100))}%"></i></span><b>${esc(fmt(v))}</b></div>`).join('') : '<p class="muted">Sin datos todavía.</p>';
 }
+const RANGES = [['today', 'Hoy'], ['7', '7 días'], ['30', '30 días'], ['180', '6 meses'], ['365', 'Año'], ['all', 'Todo']];
+function aggSums(from, to) {
+  const A = { n: 0, sales: 0, canc: 0, cats: {}, prods: {}, combos: {}, places: {}, placeN: {}, pays: {}, perDay: {}, hours: {} };
+  const add = (m, k, v) => { m[k] = (m[k] || 0) + (Number(v) || 0); };
+  for (const [date, spots] of Object.entries(allSums())) {
+    if (date < from || date > to) continue;
+    for (const [id, s] of Object.entries(spots)) {
+      if (S.view !== 'all' && id !== S.view) continue;
+      A.n += s.n || 0; A.sales += s.sales || 0; A.canc += s.canc || 0;
+      const pl = spotName(id); add(A.places, pl, s.sales); add(A.placeN, pl, s.n);
+      add(A.perDay, date, s.sales);
+      Object.entries(s.cats || {}).forEach(([k, v]) => add(A.cats, k, v));
+      Object.entries(s.prods || {}).forEach(([k, v]) => add(A.prods, k, v));
+      Object.entries(s.combos || {}).forEach(([k, v]) => add(A.combos, k, v));
+      Object.entries(s.pay || {}).forEach(([k, v]) => add(A.pays, PAY_LABEL[k === 'none' ? '' : k] || 'Sin definir', v));
+      Object.entries(s.hours || {}).forEach(([k, v]) => add(A.hours, k + ':00', v));
+    }
+  }
+  return A;
+}
 function viewStats() {
   const t = todayStr();
   const range = S.range || '7';
-  const from = range === 'today' ? t : range === '30' ? addDays(t, -29) : range === 'all' ? '0000-00-00' : addDays(t, -6);
-  const valid = filterView(S.orders).filter((o) => o.status !== 'cancelado');
-  const list = valid.filter((o) => o.date >= from && o.date <= t);
-  const cancelled = filterView(S.orders).filter((o) => o.status === 'cancelado' && o.date >= from).length;
-  const sales = list.reduce((a, o) => a + (Number(o.total) || 0), 0);
-  const cats = {}, prods = {}, combos = {}, places = {}, placeN = {}, pays = {}, perDay = {}, hours = {};
-  list.forEach((o) => {
-    (o.items || []).forEach((i) => {
-      const q = Number(i.qty) || 0;
-      cats[catOf(i.name)] = (cats[catOf(i.name)] || 0) + q;
-      prods[i.name] = (prods[i.name] || 0) + q;
-      if ((i.lines || []).length) { const k = i.name + ': ' + i.lines.join(' + '); combos[k] = (combos[k] || 0) + q; }
-    });
-    const pl = spotName(orderSpot(o), o.place);
-    places[pl] = (places[pl] || 0) + (Number(o.total) || 0); placeN[pl] = (placeN[pl] || 0) + 1;
-    pays[PAY_LABEL[o.pay] || 'Sin definir'] = (pays[PAY_LABEL[o.pay] || 'Sin definir'] || 0) + (Number(o.total) || 0);
-    perDay[o.date] = (perDay[o.date] || 0) + (Number(o.total) || 0);
-    try { const h = new Intl.DateTimeFormat('es-MX', { timeZone: TZ, hour: 'numeric', hour12: false }).format(new Date(o.createdAt)); hours[h + ':00'] = (hours[h + ':00'] || 0) + 1; } catch (_) { /* ignore */ }
-  });
+  const back = { today: 0, 7: 6, 30: 29, 180: 179, 365: 364 }[range];
+  const from = range === 'all' ? '0000-00-00' : addDays(t, -back);
+  const A = aggSums(from, t);
+  const sums = allSums();
+  const dayTotal = (d) => Object.entries(sums[d] || {}).filter(([id]) => S.view === 'all' || id === S.view).reduce((a, [, s]) => a + (s.sales || 0), 0);
+  const { cats, prods, combos, places, placeN, pays, perDay, hours } = A;
+  const list = { length: A.n }, sales = A.sales, cancelled = A.canc;
   const crepas = (cats['Crepa dulce'] || 0) + (cats['Crepa salada'] || 0);
   const days = Object.keys(perDay).length || 1;
   // pronóstico: promedio de los mismos días de la semana en las últimas 4 semanas
   const fc = [0, 1, 2].map((k) => {
     const d = addDays(t, k); const vals = [];
-    for (let w = 1; w <= 4; w++) { const pd = addDays(d, -7 * w); const v = valid.filter((o) => o.date === pd).reduce((a, o) => a + (Number(o.total) || 0), 0); vals.push(v); }
+    for (let w = 1; w <= 4; w++) vals.push(dayTotal(addDays(d, -7 * w)));
     const nz = vals.filter((v) => v > 0);
     return [k === 0 ? 'Hoy' : k === 1 ? 'Mañana' : DAY_NAMES[dayOfDate(d)], nz.length ? Math.round(nz.reduce((a, v) => a + v, 0) / nz.length) : 0, nz.length];
   });
-  const chip = (id, l) => `<button class="chip ${range === id ? 'on' : ''}" data-range="${id}">${l}</button>`;
-  const dayRows = Object.entries(perDay).sort().slice(-14).map(([d, v]) => [d.slice(5), v]);
+  const chip = ([id, l]) => `<button class="chip ${range === id ? 'on' : ''}" data-range="${id}">${l}</button>`;
+  const long = ['180', '365', 'all'].includes(range);
+  let dayRows;
+  if (long) { const pm = {}; Object.entries(perDay).forEach(([d, v]) => { pm[d.slice(0, 7)] = (pm[d.slice(0, 7)] || 0) + v; }); dayRows = Object.entries(pm).sort().slice(-24); }
+  else dayRows = Object.entries(perDay).sort().slice(-14).map(([d, v]) => [d.slice(5), v]);
+  const note = S.sumsLoading ? '<p class="muted">Cargando historial…</p>'
+    : S.sumsErr && range !== 'today' && range !== '7' ? '<p class="muted">No se pudo leer el historial (revisa tu conexión o que publicaste las reglas con stats/).</p>'
+    : range !== 'today' && range !== '7' && !Object.keys(S.sumsDocs).length ? '<p class="muted">Todavía no hay resúmenes guardados antes de hoy. Se van guardando solos cada día; para llenar días anteriores usa “Reconstruir historial” en Más.</p>' : '';
   return `${viewChips()}<p class="muted" style="margin:6px 0">Viendo: <b>${esc(viewLabel())}</b></p>
-    <div class="chips">${chip('today', 'Hoy')}${chip('7', '7 días')}${chip('30', '30 días')}${chip('all', 'Todo')}</div>
+    <div class="chips">${RANGES.map(chip).join('')}</div>${note}
     <div class="stats"><div class="stat"><b>${money(sales)}</b><small>Ventas</small></div><div class="stat"><b>${list.length}</b><small>Pedidos</small></div>
       <div class="stat"><b>${crepas}</b><small>Crepas vendidas</small></div><div class="stat"><b>${money(list.length ? sales / list.length : 0)}</b><small>Ticket promedio</small></div></div>
     ${cancelled ? `<p class="muted">Cancelados en el periodo: ${cancelled} (no cuentan en ventas)</p>` : ''}
     <div class="card"><h2>🔮 Pronóstico de ventas</h2>${fc.map(([l, v, n]) => `<div class="row"><span>${esc(l)}</span><b>${n ? '≈ ' + money(v) : 'Sin historial'}</b></div>`).join('')}
-      <p class="muted">Promedio de ese mismo día de la semana en las últimas 4 semanas.${range !== 'all' ? '' : ''} Promedio diario del periodo: ${money(sales / days)}.</p></div>
+      <p class="muted">Promedio de ese mismo día de la semana en las últimas 4 semanas. Promedio diario del periodo: ${money(sales / days)}.</p></div>
     <div class="card"><h2>Productos por tipo</h2>${bars(top(cats, 8), (v) => v + ' pz')}</div>
     <div class="card"><h2>Más vendidos</h2>${bars(top(prods, 6), (v) => v + ' pz')}</div>
     <div class="card"><h2>🏆 Combinaciones más pedidas</h2>${bars(top(combos, 5), (v) => v + '×')}</div>
     <div class="card"><h2>Ventas por puesto / lugar</h2>${bars(top(places, 8), money)}</div>
     <div class="card"><h2>Pedidos por puesto / lugar</h2>${bars(top(placeN, 8), (v) => v + ' ped.')}</div>
     <div class="card"><h2>Método de pago</h2>${bars(top(pays, 4), money)}</div>
-    <div class="card"><h2>Ventas por día</h2>${bars(dayRows, money)}</div>
+    <div class="card"><h2>${long ? 'Ventas por mes' : 'Ventas por día'}</h2>${bars(dayRows, money)}</div>
     <div class="card"><h2>Horas con más pedidos</h2>${bars(top(hours, 5), (v) => v + ' ped.')}</div>`;
 }
 
+/* ---------- Historial: reconstruir resúmenes y descargar Excel ---------- */
+const csvCell = (v) => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+function downloadCsv(name, rows) {
+  const blob = new Blob(['﻿' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+async function ordersBetween(from, to) {
+  const snap = await getDocs(query(collection(db, 'orders'), where('date', '>=', from), where('date', '<=', to), orderBy('date')));
+  const out = []; snap.forEach((d) => out.push({ ...d.data(), code: d.id })); return out;
+}
+async function rebuildHistory() {
+  const n = +($('#hx-days').value) || 30, t = todayStr(), from = addDays(t, -(n - 1));
+  if (!window.confirm(`Se leerán los pedidos de los últimos ${n} días para rehacer los resúmenes (cada pedido cuenta como una lectura de Firebase). ¿Continuar?`)) return;
+  toast('Reconstruyendo… puede tardar'); 
+  try {
+    const list = await ordersBetween(from, t), by = {};
+    list.forEach((o) => { (by[o.date] = by[o.date] || []).push(o); });
+    let c = 0;
+    for (const [date, os] of Object.entries(by)) { await setDoc(doc(db, 'stats', date), { date, spots: summarize(os), updatedAt: Date.now() }); c++; }
+    S.sumsFrom = ''; await ensureSums(); toast(`Listo: ${c} día(s) guardados ✅`); if (S.tab === 'stats') render();
+  } catch (ex) { toast(errText(ex)); }
+}
+async function exportExcel() {
+  const from = $('#ex-from').value, to = $('#ex-to').value, kind = $('#ex-kind').value;
+  if (!from || !to || from > to) return toast('Revisa las fechas');
+  try {
+    if (kind === 'sum') {
+      const snap = await getDocs(query(collection(db, 'stats'), where('date', '>=', from), where('date', '<=', to), orderBy('date')));
+      const docs = {}; snap.forEach((d) => { docs[d.id] = (d.data() || {}).spots || {}; });
+      const sums = { ...docs }; const lv = liveSums(); Object.keys(lv).forEach((d) => { if (d >= from && d <= to) sums[d] = lv[d]; });
+      const rows = [['Fecha', 'Día', 'Lugar', 'Pedidos', 'Ventas', 'Cancelados', 'Efectivo', 'Tarjeta', 'Transferencia', 'Sin definir']];
+      Object.keys(sums).sort().forEach((d) => Object.entries(sums[d]).forEach(([id, s]) => rows.push([d, DAY_NAMES[dayOfDate(d)], spotName(id), s.n || 0, s.sales || 0, s.canc || 0, (s.pay || {}).cash || 0, (s.pay || {}).card || 0, (s.pay || {}).transfer || 0, (s.pay || {}).none || 0])));
+      if (rows.length === 1) return toast('No hay resúmenes en esas fechas');
+      downloadCsv(`yukis-kikis-resumen-${from}_a_${to}.csv`, rows); toast('Descargado ✅');
+    } else {
+      const days = (new Date(to) - new Date(from)) / 864e5 + 1;
+      if (days > 31 && !window.confirm('Rango largo: se leerá cada pedido y puede costar lecturas de Firebase. ¿Continuar?')) return;
+      const list = await ordersBetween(from, to);
+      list.sort((a, b) => (a.date + String(a.num || 0).padStart(5, '0')).localeCompare(b.date + String(b.num || 0).padStart(5, '0')));
+      const rows = [['Fecha', 'Pedido', 'Hora', 'Lugar', 'Cliente', 'Teléfono', 'Entrega', 'Dirección', 'Pago', 'Pagado', 'Estado', 'Productos', 'Total', 'Notas', 'Notas internas']];
+      list.forEach((o) => rows.push([o.date, o.num || '', fmtDate(o.createdAt), spotName(orderSpot(o), o.place), o.name || '', o.phone || '', o.mode === 'delivery' ? 'Domicilio' : 'Recoger', o.mode === 'delivery' ? (addrString(o.addr || {}) || o.address || '') : '', PAY_LABEL[o.pay] || '', o.paid ? 'Sí' : 'No', STATUS_LABEL[o.status] || o.status, (o.items || []).map((i) => `${i.qty}× ${i.name}${(i.lines || []).length ? ' (' + i.lines.join('; ') + ')' : ''}`).join(' | '), o.total || 0, o.notes || '', o.adminNotes || '']));
+      if (rows.length === 1) return toast('No hay pedidos en esas fechas');
+      downloadCsv(`yukis-kikis-pedidos-${from}_a_${to}.csv`, rows); toast(`Descargado: ${list.length} pedidos ✅`);
+    }
+  } catch (ex) { toast(errText(ex)); }
+}
 
 /* ---------- Lista de recordatorio (no obligatoria) ---------- */
 const CHECK = [
@@ -622,6 +756,16 @@ function viewMore() {
       <button class="btn primary" data-act="save-notice">Guardar aviso</button></div>
     <div class="card"><h2>🔔 Alertas</h2><label class="check"><input id="snd" type="checkbox" ${S.sound ? 'checked' : ''} /> Sonido al llegar un pedido nuevo</label></div>
     <div class="card"><h2>🔠 Tamaño de letra</h2><div class="switch3">${[['normal', 'A'], ['grande', 'A+'], ['muy-grande', 'A++']].map(([k, l]) => `<button class="fsb ${S.fs === k ? 'on' : ''}" data-fs="${k}" style="font-size:${k === 'normal' ? 1 : k === 'grande' ? 1.2 : 1.4}rem">${l}</button>`).join('')}</div></div>
+    <div class="card"><h2>🗂 Historial y Excel</h2>
+      <p class="muted">Las estadísticas de meses y años se guardan solas, un resumen por día.</p>
+      <label class="field">Pedidos que se cargan en el panel<select id="win-sel">${[1, 2, 3, 5, 7].map((n) => `<option value="${n}" ${S.days === n ? 'selected' : ''}>${n === 1 ? 'Solo hoy' : 'Hoy y ' + (n - 1) + ' día(s) atrás'}</option>`).join('')}</select></label>
+      <p class="muted">Menos días = panel más rápido y menos lecturas. Lo anterior sigue en Stats y en el Excel.</p>
+      <div class="grid2"><label class="field">Desde<input id="ex-from" type="date" value="${esc(S.exFrom || todayStr().slice(0, 8) + '01')}" /></label>
+        <label class="field">Hasta<input id="ex-to" type="date" value="${esc(S.exTo || todayStr())}" /></label></div>
+      <label class="field">Archivo<select id="ex-kind"><option value="sum">Resumen por día y lugar (ligero)</option><option value="ord">Cada pedido con sus productos</option></select></label>
+      <button class="btn small yellow" data-act="export">⬇️ Descargar para Excel</button>
+      <label class="field" style="margin-top:12px">Rehacer resúmenes de<select id="hx-days"><option value="30">los últimos 30 días</option><option value="90">los últimos 90 días</option><option value="180">los últimos 6 meses</option><option value="365">el último año</option></select></label>
+      <button class="btn small" data-act="rebuild">♻️ Reconstruir historial</button></div>
     ${chkCard()}
     <div class="card"><h2>Cuenta</h2><p class="muted">${esc(S.user && S.user.email)}</p>
       <a class="btn" style="text-align:center;text-decoration:none" href="${SITE_URL}" target="_blank" rel="noopener">Ver la página</a>
@@ -668,7 +812,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
 
-  const rg = t.closest('[data-range]'); if (rg) { S.range = rg.dataset.range; return render(); }
+  const rg = t.closest('[data-range]'); if (rg) { S.range = rg.dataset.range; return statsRefresh(); }
   const fl = t.closest('[data-filter]'); if (fl) { S.filter = fl.dataset.filter; return render(); }
   const oc = t.closest('[data-order]'); if (oc) return openOrder(oc.dataset.order);
   if (t.closest('[data-act="new-order"]')) return openNew();
@@ -742,6 +886,8 @@ document.addEventListener('click', async (e) => {
   } else if (act === 'save-notice') {
     const notice = { active: $('#n-active').checked, text: $('#n-text').value.trim() };
     try { await setDoc(doc(db, 'config', 'site'), { notice }, { merge: true }); S.noticeDraft = null; toast(notice.active && notice.text ? 'Aviso publicado ✅' : 'Aviso guardado (oculto)'); } catch (ex) { toast(errText(ex)); }
+  } else if (act === 'export') { return exportExcel();
+  } else if (act === 'rebuild') { return rebuildHistory();
   } else if (act === 'chk-add') {
     const nm = $('#chk-new').value.trim(), ci = $('#chk-cat').value;
     if (!nm) return toast('Escribe el artículo');
@@ -760,6 +906,9 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('toggle', (e) => { const d = e.target; if (d && d.classList && d.classList.contains('chkcat')) { const ci = +d.dataset.cat; if (d.open) S.chkOpen.add(ci); else S.chkOpen.delete(ci); } }, true);
 document.addEventListener('change', (e) => {
+  if (e.target.id === 'ex-from') S.exFrom = e.target.value;
+  if (e.target.id === 'ex-to') S.exTo = e.target.value;
+  if (e.target.id === 'win-sel') { S.days = +e.target.value || 2; store.set('yk_days', String(S.days)); subscribeOrders(); toast('Se cargan ' + (S.days === 1 ? 'solo los de hoy' : 'hoy y ' + (S.days - 1) + ' día(s) atrás')); }
   if (e.target.id === 'view-sel') { setView(e.target.value); toast('Vista: ' + viewLabel()); }
   if (e.target.dataset && e.target.dataset.chk) { const id = e.target.dataset.chk, v = e.target.checked; S.chk.checked = { ...S.chk.checked, [id]: v }; chkSave({ checked: { [id]: v } }); const c = e.target.closest('.chk'); if (c) { const open = new Set(S.chkOpen); render(); } }
   if (e.target.id === 'snd') { S.sound = e.target.checked; store.set('yk_sound', S.sound ? '1' : '0'); if (S.sound) beep(); }

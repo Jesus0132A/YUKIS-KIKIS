@@ -1,12 +1,16 @@
-YUKIS KIKIS - ACTUALIZACION v22 (puestos, vistas y lista)
+YUKIS KIKIS - ACTUALIZACION v23 (500 pedidos al dia, historial y Excel)
 
-1) Sube TODOS los archivos a GitHub (reemplazando los anteriores), junto con tus fotos/videos que ya tienes.
-2) Firebase > Firestore > Rules: pega el contenido de firestore_rules.txt y Publica (agrega la carpeta "private" para la lista de recordatorio).
-3) En el celular, abre el panel, y si ves lo viejo, cierra la app y vuelve a abrirla (o reinstala).
+1) Sube TODOS los archivos a GitHub (reemplazando los anteriores).
+2) Firebase > Firestore > Rules: pega firestore_rules.txt y Publica (agrega stats/ para el historial).
+3) Cierra y vuelve a abrir la app del panel.
 
-NUEVO
-- Arriba del panel aparece "Donde estas?": elige Local, Carrito 1, Carrito 2 (sabados), Penitenciaria o Lunes. Los pedidos nuevos del panel se anotan ahi. Se pregunta al entrar cada dia.
-- Pedidos y Stats: botones Todos / Local / Carrito 1 / Carrito 2 / Penitenciaria / Lunes / Domicilio para ver historial y estadisticas por lugar, sin importar el dia. "Todos" = historial general.
-- Mas: cambiar el lugar de hoy, elegir la vista, y la lista de recordatorio (opcional, con tus propios articulos).
-- Pagina: al pedir se ve en que carrito/local se prepara tu pedido, tambien en la confirmacion.
-- Horarios: Penitenciaria domingo 9:00-15:00 y Lunes 18:00-22:30 (editables en puestos.js).
+QUE CAMBIO
+- El panel carga solo hoy y ayer (se cambia en Mas > Historial y Excel: 1 a 7 dias). Mucho mas rapido y gasta menos lecturas de Firebase.
+- Cada dia se guarda un resumen automatico; Stats ahora tiene Hoy / 7 dias / 30 dias / 6 meses / Ano / Todo, con filtro por puesto o local.
+- Mas > Historial y Excel: descarga un archivo que abre en Excel (resumen por dia y lugar, o cada pedido). "Reconstruir historial" rehace resumenes de dias anteriores.
+- El panel guarda copia en el equipo para leer menos al reabrirlo.
+- La pagina espera un momento y reintenta si varios piden al mismo tiempo.
+
+TU PARTE EN FIREBASE (consola)
+- Plan Blaze con presupuesto: Configuracion > Uso y facturacion > Modificar plan > Blaze, y crea una alerta de presupuesto (por ejemplo $50 MXN/mes). Con tu volumen cuesta centavos; sin Blaze, al llegar a 50,000 lecturas diarias se detiene hasta el dia siguiente.
+- App Check (opcional, recomendado): protege que no te llenen la base de pedidos falsos.
